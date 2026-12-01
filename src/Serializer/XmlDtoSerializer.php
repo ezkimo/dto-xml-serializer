@@ -6,13 +6,17 @@ namespace MMNewmedia\Serializer;
 
 use BackedEnum;
 use DateTimeInterface;
+use DOMAttr;
 use DOMDocument;
 use DOMElement;
+use DOMNode;
 use InvalidArgumentException;
 use Laminas\Serializer\Adapter\AdapterInterface;
 use LogicException;
 use MMNewmedia\Data\SequenceHeap;
 use MMNewmedia\Model\ValueableInterface;
+use MMNewmedia\Xsd\Any;
+use MMNewmedia\Xsd\AnyAttribute;
 use MMNewmedia\Xsd\Attribute;
 use MMNewmedia\Xsd\ComplexType;
 use MMNewmedia\Xsd\Element;
@@ -30,6 +34,7 @@ use SplObjectStorage;
 
 class XmlDtoSerializer implements AdapterInterface
 {
+    use AnyValidator;
     use ChoiceValidator;
     use DecimalValidator;
     use EnumerationValidator;
@@ -119,6 +124,7 @@ class XmlDtoSerializer implements AdapterInterface
         $dom->appendChild($rootNode);
 
         $this->declareNamespaces($rootNode, $usedNamespaces);
+        $this->setElementAttributes($rootNode, $dto);
 
         $this->serializeObject($dto, $rootNode, $dom);
 
@@ -350,11 +356,24 @@ class XmlDtoSerializer implements AdapterInterface
         $reflector = new ReflectionClass($dto);
         $schema = $reflector->getAttributes(Schema::class)[0] ?? false;
 
+        // Attribute sind ungeordnet und besitzen keine Sequence. Wildcard-Attribute
+        // werden daher unabhängig vom SequenceHeap eingesammelt.
+        $this->collectWildcardAttributeNamespaces($dto, $used);
+
         $sequence = $this->generateSequenceHeap($reflector->getProperties());
 
         foreach ($sequence as $property) {
             $value = $property->getValue($dto);
             if ($value === null || ($value instanceof SplObjectStorage && $value->count() === 0)) {
+                continue;
+            }
+
+            $anyAttribute = $property->getAttributes(Any::class)[0] ?? false;
+            if ($anyAttribute !== false) {
+                foreach ($this->normalizeAnyNodes($value, $property->getName()) as $node) {
+                    $this->collectNodeNamespaces($node, $used);
+                }
+
                 continue;
             }
 
@@ -370,15 +389,90 @@ class XmlDtoSerializer implements AdapterInterface
                 $used[$nodeNamespace] = $nodeName;
             }
 
+            if (is_object($value)) {
+                $this->collectWildcardAttributeNamespaces($value, $used);
+            }
+
             if (is_object($value) && $this->isComplexType($value::class)) {
                 $this->collectObjectNamespaces($value, $used);
             } elseif ($value instanceof SplObjectStorage && $elementAttribute->newInstance()->maxOccurs > 1) {
                 foreach ($value as $instance) {
-                    if (is_object($instance) && $this->isComplexType($instance::class)) {
+                    if (!is_object($instance)) {
+                        continue;
+                    }
+
+                    $this->collectWildcardAttributeNamespaces($instance, $used);
+
+                    if ($this->isComplexType($instance::class)) {
                         $this->collectObjectNamespaces($instance, $used);
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Sammelt die Namespaces aller #[AnyAttribute] Eigenschaften des übergebenen Objekts.
+     *
+     * @param array<string, string> $used
+     */
+    protected function collectWildcardAttributeNamespaces(object $object, array &$used): void
+    {
+        foreach ($this->getWildcardProperties($object::class, AnyAttribute::class) as $property) {
+            $value = $property->getValue($object);
+            if (!is_array($value)) {
+                continue;
+            }
+
+            foreach (array_keys($value) as $name) {
+                if (!is_string($name)) {
+                    continue;
+                }
+
+                [$namespace, $localName] = $this->parseClarkAttributeName($name);
+
+                if ($namespace !== '' && array_key_exists($namespace, $used) === false) {
+                    $used[$namespace] = $localName;
+                }
+            }
+        }
+    }
+
+    /**
+     * Sammelt die Namespaces eines Wildcard-Knotens und seiner Kindknoten.
+     *
+     * @param array<string, string> $used
+     */
+    protected function collectNodeNamespaces(DOMNode $node, array &$used): void
+    {
+        if ($node instanceof DOMElement) {
+            $namespace = $node->namespaceURI;
+            if ($namespace !== null && $namespace !== '' && array_key_exists($namespace, $used) === false) {
+                $used[$namespace] = $node->localName ?? $node->nodeName;
+            }
+
+            foreach ($node->attributes as $attribute) {
+                if (!$attribute instanceof DOMAttr) {
+                    continue;
+                }
+
+                $attributeNamespace = $attribute->namespaceURI;
+                if (
+                    $attributeNamespace === null
+                    || $attributeNamespace === ''
+                    || $attributeNamespace === 'http://www.w3.org/2000/xmlns/'
+                ) {
+                    continue;
+                }
+
+                if (array_key_exists($attributeNamespace, $used) === false) {
+                    $used[$attributeNamespace] = $attribute->localName ?? $attribute->nodeName;
+                }
+            }
+        }
+
+        foreach ($node->childNodes as $child) {
+            $this->collectNodeNamespaces($child, $used);
         }
     }
 
@@ -606,6 +700,8 @@ class XmlDtoSerializer implements AdapterInterface
     protected function serializeObject(object $dto, DOMElement $parent, DOMDocument $dom): void
     {
         $this->assertChoiceGroups($dto);
+        $this->assertAnyConstraints($dto);
+        $this->assertAnyAttributeConstraints($dto);
 
         $reflector = new ReflectionClass($dto);
         $schema = $reflector->getAttributes(Schema::class)[0] ?? false;
@@ -619,7 +715,14 @@ class XmlDtoSerializer implements AdapterInterface
             if ($value === null || ($value instanceof SplObjectStorage && $value->count() === 0)) {
                 continue;
             }
-        
+
+            // Wildcard-Elemente werden unverändert aus dem übergebenen DOM übernommen.
+            $anyAttribute = $property->getAttributes(Any::class)[0] ?? false;
+            if ($anyAttribute !== false) {
+                $this->appendAnyNodes($parent, $value, $dom, $property);
+                continue;
+            }
+
             // Element Attribut ermitteln. Ist keines vorhanden, wird die 
             $elementAttribute = $property->getAttributes(Element::class)[0] ?? false;
             if ($elementAttribute === false) {
@@ -637,6 +740,7 @@ class XmlDtoSerializer implements AdapterInterface
             if (is_object($value) && $this->isComplexType($value::class)) {
                 $child = $dom->createElementNs($nodeNamespace, $qualifiedName);
                 $parent->appendChild($child);
+                $this->setElementAttributes($child, $value);
                 $this->serializeObject($value, $child, $dom);
             }
 
@@ -646,6 +750,7 @@ class XmlDtoSerializer implements AdapterInterface
                     if ($this->isComplexType($instance::class)) {
                         $child = $dom->createElementNs($nodeNamespace, $qualifiedName);
                         $parent->appendChild($child);
+                        $this->setElementAttributes($child, $instance);
                         $this->serializeObject($instance, $child, $dom);
                     } else {
                         $instanceValue = '';
@@ -683,6 +788,31 @@ class XmlDtoSerializer implements AdapterInterface
     }
 
     /**
+     * Hängt die DOM Knoten einer #[Any] Eigenschaft an das übergeordnete Element an.
+     */
+    protected function appendAnyNodes(
+        DOMElement $parent,
+        mixed $value,
+        DOMDocument $dom,
+        ReflectionProperty $property,
+    ): void {
+        foreach ($this->normalizeAnyNodes($value, $property->getName()) as $node) {
+            $copy = $node->ownerDocument === null || $node->ownerDocument === $dom
+                ? $node->cloneNode(true)
+                : $dom->importNode($node, true);
+
+            if (!$copy instanceof DOMNode) {
+                throw new RuntimeException(sprintf(
+                    'Unable to import wildcard node for property "%s".',
+                    $property->getName(),
+                ));
+            }
+
+            $parent->appendChild($copy);
+        }
+    }
+
+    /**
      * Setzt die Attribute eines XML Elements basierend auf den Attributen der übergebenen Klasse. Es werden 
      * alle Eigenschaften der Klasse durchlaufen, die das Attribut Attribute besitzen. Für jedes gefundene Attribut 
      * wird der Wert ermittelt und als Attribut am XML Element gesetzt. Es werden nur Attribute gesetzt, deren Wert 
@@ -698,6 +828,7 @@ class XmlDtoSerializer implements AdapterInterface
             return $element;
         }
 
+        $explicitAttributes = [];
         $elementAttributes = $this->getElementAttributes($reference::class);
         foreach ($elementAttributes as $attribute) {
             $attributeAttribute = $attribute->getAttributes(Attribute::class)[0]->newInstance();
@@ -706,7 +837,73 @@ class XmlDtoSerializer implements AdapterInterface
             if ($attributeValue !== null) {
                 $attributeValue = $this->normalizeWhitespace($attributeValue, null, $attribute);
                 $this->assertDecimalConstraints(null, $attributeValue, $attribute);
-                $element->setAttribute($attributeAttribute->name ?? $attribute->getName(), strval($attributeValue));
+
+                $attributeName = $attributeAttribute->name ?? $attribute->getName();
+                $element->setAttribute($attributeName, strval($attributeValue));
+                $explicitAttributes[$attributeName] = true;
+            }
+        }
+
+        $this->assertAnyAttributeConstraints($reference);
+
+        foreach ($this->getWildcardProperties($reference::class, AnyAttribute::class) as $property) {
+            $value = $property->getValue($reference);
+            if ($value === null) {
+                continue;
+            }
+
+            if (!is_array($value)) {
+                throw new RuntimeException(sprintf(
+                    'Wildcard attribute property "%s" must be an associative array, got %s.',
+                    $property->getName(),
+                    get_debug_type($value),
+                ));
+            }
+
+            foreach ($value as $name => $attributeValue) {
+                if (!is_string($name)) {
+                    throw new RuntimeException(sprintf(
+                        'Wildcard attribute property "%s" must use string keys, got %s.',
+                        $property->getName(),
+                        get_debug_type($name),
+                    ));
+                }
+
+                [$namespace, $localName] = $this->parseClarkAttributeName($name);
+
+                // Explizit deklarierte Attribute haben Vorrang vor Wildcard-Duplikaten.
+                if ($namespace === '' && isset($explicitAttributes[$localName])) {
+                    continue;
+                }
+
+                if ($attributeValue === null) {
+                    continue;
+                }
+
+                if ($attributeValue instanceof BackedEnum) {
+                    $attributeValue = $attributeValue->value;
+                }
+
+                if (!is_scalar($attributeValue)) {
+                    throw new RuntimeException(sprintf(
+                        'Wildcard attribute "%s" must have a scalar value, got %s.',
+                        $name,
+                        get_debug_type($attributeValue),
+                    ));
+                }
+
+                $stringValue = is_bool($attributeValue)
+                    ? ($attributeValue ? 'true' : 'false')
+                    : strval($attributeValue);
+
+                if ($namespace === '') {
+                    $element->setAttribute($localName, $stringValue);
+                    $explicitAttributes[$localName] = true;
+                    continue;
+                }
+
+                $prefix = $this->resolvePrefix($namespace, $localName);
+                $element->setAttributeNS($namespace, $prefix . ':' . $localName, $stringValue);
             }
         }
 
