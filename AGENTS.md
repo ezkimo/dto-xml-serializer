@@ -89,3 +89,4 @@ The release workflow checks out the repository and passes `--repo "${{ github.re
 - Decimal validation enforced by both serializers during serialization and by `JsonDtoSerializer` during deserialization
 - Added `#[MaxExclusive]` for `xsd:decimal`; property-level decimal facets now override class-level facets (issue #38)
 - Added `#[Whitespace]` and `WhitespaceType`; whitespace is normalized before all validators, with `collapse` > `replace` > `preserve` for inherited declarations (issue #39)
+- Added `#[Any]`, `#[AnyAttribute]`, `WildcardNamespaceType`, and `ProcessContentsType`; the XML serializer emits DOM wildcard nodes and Clark-notation wildcard attributes with namespace validation, while JSON skips wildcards (issues #35, #36)

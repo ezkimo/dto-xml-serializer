@@ -9,9 +9,9 @@ This library maps PHP objects to XML and JSON using XSD-like PHP attributes. The
 
 ### Mapping (XSD <-> PHP)
 - [Simple Types](mapping/simple-types.md) - `SimpleType`, `Restriction`, `Enumeration`, `Pattern`, `MinLength`, `MaxLength`, `Whitespace`, `FractionDigits`, `MaxExclusive`, `MaxInclusive`, `MinExclusive`
-- [Complex Types](mapping/complex-types.md) - `ComplexType`, `Element`, `Sequence`
+- [Complex Types](mapping/complex-types.md) - `ComplexType`, `Element`, `Any`, `Sequence`, `Choice`
 - [Simple Content](mapping/simple-content.md) - `SimpleContent`, attributes on simple content, and deprecated patterns
-- [Attributes](mapping/attributes.md) - XML attributes via `#[Attribute]`
+- [Attributes](mapping/attributes.md) - XML attributes via `#[Attribute]` and `#[AnyAttribute]`
 - [Root Elements](mapping/root-elements.md) - `RootElement`, `Schema`, and namespaces
 
 ### Serialization
