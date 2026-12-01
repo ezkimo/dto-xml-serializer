@@ -90,3 +90,5 @@ The release workflow checks out the repository and passes `--repo "${{ github.re
 - Added `#[MaxExclusive]` for `xsd:decimal`; property-level decimal facets now override class-level facets (issue #38)
 - Added `#[Whitespace]` and `WhitespaceType`; whitespace is normalized before all validators, with `collapse` > `replace` > `preserve` for inherited declarations (issue #39)
 - Added `#[Any]`, `#[AnyAttribute]`, `WildcardNamespaceType`, and `ProcessContentsType`; the XML serializer emits DOM wildcard nodes and Clark-notation wildcard attributes with namespace validation, while JSON skips wildcards (issues #35, #36)
+- Added `#[ListType]` for `xs:list` simple types with class-level and property-level declarations, per-item validation, XML lexical output, and JSON array output/deserialization (issue #33)
+- Added `#[UnionType]` for `xs:union` simple types with ordered first-match validation, built-in XSD member coercion, XML lexical output, and JSON type-preserving output/deserialization (issue #34)

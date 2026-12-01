@@ -14,8 +14,10 @@ use MMNewmedia\Model\ValueableInterface;
 use MMNewmedia\Xsd\Attribute;
 use MMNewmedia\Xsd\Element;
 use MMNewmedia\Xsd\Extension;
+use MMNewmedia\Xsd\ListType;
 use MMNewmedia\Xsd\RootElement;
 use MMNewmedia\Xsd\Sequence;
+use MMNewmedia\Xsd\UnionType;
 use Override;
 use ReflectionAttribute;
 use ReflectionClass;
@@ -37,8 +39,10 @@ class JsonDtoSerializer implements AdapterInterface
     use ChoiceValidator;
     use DecimalValidator;
     use EnumerationValidator;
+    use ListValidator;
     use PatternValidator;
     use StringLengthValidator;
+    use UnionValidator;
     use WhitespaceValidator;
 
     /**
@@ -232,7 +236,15 @@ class JsonDtoSerializer implements AdapterInterface
 
         foreach ($this->getElementProperties($reflector) as $property) {
             $value = $property->getValue($dto);
-            if ($value === null || ($value instanceof SplObjectStorage && $value->count() === 0)) {
+            if ($value === null) {
+                continue;
+            }
+
+            if (
+                $value instanceof SplObjectStorage
+                && $value->count() === 0
+                && $this->getListType(null, $property) === null
+            ) {
                 continue;
             }
 
@@ -244,6 +256,12 @@ class JsonDtoSerializer implements AdapterInterface
             $name = $this->getElementName($property, $element);
 
             if ($value instanceof SplObjectStorage) {
+                $listType = $this->getListType(null, $property);
+                if ($listType !== null) {
+                    $result[$name] = $this->listToArray($value, $listType);
+                    continue;
+                }
+
                 $result[$name] = [];
                 foreach ($value as $instance) {
                     $result[$name][] = $this->valueToArray($instance, $element, $property);
@@ -265,6 +283,18 @@ class JsonDtoSerializer implements AdapterInterface
         ReflectionAttribute $element,
         ?ReflectionProperty $property = null,
     ): mixed {
+        if ($property !== null && $value instanceof ValueableInterface === false) {
+            $listType = $this->getListType(null, $property);
+            if ($listType !== null) {
+                return $this->listToArray($value, $listType);
+            }
+
+            $unionType = $this->getUnionType(null, $property);
+            if ($unionType !== null) {
+                return $this->unionToArray($unionType, $value);
+            }
+        }
+
         if ($value instanceof ValueableInterface) {
             return $this->leafToArray($value, $property);
         }
@@ -293,6 +323,16 @@ class JsonDtoSerializer implements AdapterInterface
      */
     protected function leafToArray(object $leaf, ?ReflectionProperty $property = null): mixed
     {
+        $listType = $this->getListType($leaf::class, $property);
+        if ($listType !== null) {
+            return $this->listToArray($leaf->getValue(), $listType);
+        }
+
+        $unionType = $this->getUnionType($leaf::class, $property);
+        if ($unionType !== null) {
+            return $this->unionToArray($unionType, $leaf->getValue());
+        }
+
         $result = [];
 
         foreach ($this->getAttributeProperties($leaf::class) as $attributeProperty) {
@@ -320,6 +360,93 @@ class JsonDtoSerializer implements AdapterInterface
         }
 
         return $value;
+    }
+
+    /**
+     * Wandelt eine Liste in die JSON Repräsentation um.
+     *
+     * @return list<mixed>
+     */
+    protected function listToArray(mixed $items, ListType $listType): array
+    {
+        $itemType = $this->getListItemType($listType);
+        $base = $this->getSimpleTypeBase($itemType);
+        $result = [];
+
+        foreach ($this->normalizeListItems($items, $listType) as $value) {
+            if ($value instanceof DateTimeInterface) {
+                $result[] = $this->formatDateTime($value, $base);
+                continue;
+            }
+
+            $result[] = $value instanceof BackedEnum ? $value->value : $value;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Wandelt eine Union in die JSON Repräsentation um. Der erste passende
+     * Mitgliedstyp bestimmt den PHP Typ des Ergebnisses.
+     */
+    protected function unionToArray(UnionType $unionType, mixed $value): mixed
+    {
+        $match = $this->matchUnionValue($unionType, $value);
+        $result = $match['value'];
+
+        if ($result instanceof DateTimeInterface) {
+            return $this->formatDateTime($result, $this->getSimpleTypeBase($match['type']));
+        }
+
+        return $result instanceof BackedEnum ? $result->value : $result;
+    }
+
+    /**
+     * Erzeugt eine Liste aus einer JSON Array Repräsentation.
+     *
+     * @return list<mixed>
+     */
+    protected function arrayToList(mixed $data, ListType $listType): array
+    {
+        if ($data === null) {
+            return [];
+        }
+
+        if (is_array($data) === false) {
+            throw new RuntimeException(sprintf(
+                'Expected a JSON array for list value, got %s.',
+                get_debug_type($data),
+            ));
+        }
+
+        $itemType = $this->getListItemType($listType);
+        $result = [];
+
+        foreach ($data as $item) {
+            $result[] = $this->arrayToListItem($itemType, $item);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Erzeugt einen einzelnen Listeneintrag aus seiner JSON Repräsentation.
+     *
+     * DTO Einträge werden als DTO Instanzen rekonstruiert, Enum Einträge als
+     * Enum Cases und eingebaute XSD Typen als passende PHP Skalare.
+     */
+    protected function arrayToListItem(string $itemType, mixed $item): mixed
+    {
+        if ($this->isBuiltinType($itemType)) {
+            return $this->convertBuiltinTypeValue($itemType, $item);
+        }
+
+        if (enum_exists($itemType)) {
+            /** @var class-string<BackedEnum> $itemType */
+            return $itemType::from($this->matchEnumValue($itemType, $item));
+        }
+
+        return $this->arrayToObject($itemType, $item);
     }
 
     /**
@@ -405,6 +532,20 @@ class JsonDtoSerializer implements AdapterInterface
     }
 
     /**
+     * Prüft, ob die übergebene Eigenschaft direkt einen ValueableInterface Typ deklariert.
+     */
+    protected function isValueableProperty(ReflectionProperty $property): bool
+    {
+        $type = $property->getType();
+
+        if ($type instanceof ReflectionNamedType === false || $type->isBuiltin()) {
+            return false;
+        }
+
+        return is_a($type->getName(), ValueableInterface::class, true);
+    }
+
+    /**
      * Wandelt einen JSON Wert in das Objekt der übergebenen Klasse um.
      */
     protected function arrayToObject(string $className, mixed $data, ?ReflectionProperty $property = null): mixed
@@ -474,6 +615,19 @@ class JsonDtoSerializer implements AdapterInterface
                 continue;
             }
 
+            $listType = $this->getListType(null, $property);
+            if ($listType !== null && $this->isValueableProperty($property) === false) {
+                $arguments[$property->getName()] = $this->arrayToList($raw, $listType);
+                continue;
+            }
+
+            $unionType = $this->getUnionType(null, $property);
+            if ($unionType !== null && $this->isValueableProperty($property) === false) {
+                $match = $this->matchUnionValue($unionType, $raw);
+                $arguments[$property->getName()] = $this->coerceToPropertyType($match['value'], $property);
+                continue;
+            }
+
             $value = $this->arrayToObject($this->getElementType($property, $element), $raw, $property);
             $arguments[$property->getName()] = $this->coerceToPropertyType($value, $property);
         }
@@ -529,6 +683,22 @@ class JsonDtoSerializer implements AdapterInterface
         mixed $data,
         ?ReflectionProperty $property = null,
     ): object {
+        $listType = $this->getListType($className, $property);
+        if ($listType !== null) {
+            $object = $this->createValueableObject($className);
+            $object->setValue($this->arrayToList($data, $listType));
+
+            return $object;
+        }
+
+        $unionType = $this->getUnionType($className, $property);
+        if ($unionType !== null) {
+            $object = $this->createValueableObject($className);
+            $object->setValue($this->matchUnionValue($unionType, $data)['value']);
+
+            return $object;
+        }
+
         if (is_array($data)) {
             $value = array_key_exists('value', $data) ? $data['value'] : null;
             $attributeData = $data;
@@ -570,6 +740,25 @@ class JsonDtoSerializer implements AdapterInterface
 
         if ($converted !== null) {
             $object->setValue($converted);
+        }
+
+        return $object;
+    }
+
+    /**
+     * Erzeugt eine ValueableInterface Instanz ohne Inhalt.
+     */
+    protected function createValueableObject(string $className): ValueableInterface
+    {
+        $reflector = new ReflectionClass($className);
+        $object = $reflector->newInstanceArgs($this->completeRequiredArguments($reflector, []));
+
+        if ($object instanceof ValueableInterface === false) {
+            throw new RuntimeException(sprintf(
+                'Class "%s" must implement %s.',
+                $className,
+                ValueableInterface::class,
+            ));
         }
 
         return $object;
