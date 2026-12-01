@@ -6,16 +6,18 @@ namespace MMNewmedia\Serializer;
 
 use BackedEnum;
 use MMNewmedia\Xsd\FractionDigits;
+use MMNewmedia\Xsd\MaxExclusive;
 use MMNewmedia\Xsd\MaxInclusive;
 use MMNewmedia\Xsd\MinExclusive;
 use MMNewmedia\Xsd\MinInclusive;
 use MMNewmedia\Xsd\TotalDigits;
 use ReflectionClass;
+use ReflectionProperty;
 use RuntimeException;
 
 /**
- * Ermittelt Xsd\FractionDigits/Xsd\MaxInclusive/Xsd\MinExclusive/Xsd\MinInclusive/Xsd\TotalDigits Deklarationen und prüft
- * Werte gegen die deklarierten Dezimalbeschränkungen.
+ * Ermittelt Xsd\FractionDigits/Xsd\MaxExclusive/Xsd\MaxInclusive/Xsd\MinExclusive/Xsd\MinInclusive/Xsd\TotalDigits
+ * Deklarationen und prüft Werte gegen die deklarierten Dezimalbeschränkungen.
  *
  * Die Traits werden von den Serializern verwendet, um simple Content Werte vor dem
  * Serialisieren bzw. nach dem Deserialisieren gegen die Dezimalbeschränkungen zu validieren.
@@ -26,107 +28,124 @@ use RuntimeException;
 trait DecimalValidator
 {
     /**
-     * Liefert die striktesten Dezimalbeschränkungen im Vererbungsbaum der übergebenen Klasse.
+     * Liefert die effektiven Dezimalbeschränkungen im Vererbungsbaum der übergebenen Klasse.
      *
      * Mehrere Restriction-Stufen werden wie in XSD als Schnittmenge behandelt:
-     * die kleinste fractionDigits, die kleinste maxInclusive, die größte minExclusive,
-     * die größte minInclusive und die kleinste totalDigits gewinnen.
+     * die kleinste fractionDigits, die kleinste maxExclusive, die kleinste maxInclusive,
+     * die größte minExclusive, die größte minInclusive und die kleinste totalDigits gewinnen.
      *
-     * @param class-string $className
+     * Ist zusätzlich eine Eigenschaft übergeben, überschreiben deren Deklarationen die
+     * gleichnamigen Facetten der Klasse.
+     *
+     * @param null|class-string $className
      * @return array{
      *     fractionDigits: null|int,
      *     totalDigits: null|int,
+     *     maxExclusive: null|DecimalBound,
      *     maxInclusive: null|DecimalBound,
      *     minExclusive: null|DecimalBound,
      *     minInclusive: null|DecimalBound,
      * }
      */
-    protected function getDecimalFacets(string $className): array
+    protected function getDecimalFacets(?string $className = null, ?ReflectionProperty $property = null): array
     {
         $fractionDigits = null;
         $totalDigits = null;
+        $maxExclusive = null;
         $maxInclusive = null;
         $minExclusive = null;
         $minInclusive = null;
-        $reflector = new ReflectionClass($className);
 
-        do {
-            $attribute = $reflector->getAttributes(FractionDigits::class)[0] ?? null;
+        if ($className !== null) {
+            $reflector = new ReflectionClass($className);
+
+            do {
+                $attribute = $reflector->getAttributes(FractionDigits::class)[0] ?? null;
+                if ($attribute !== null) {
+                    $value = $attribute->newInstance()->value;
+                    $fractionDigits = $fractionDigits === null ? $value : min($fractionDigits, $value);
+                }
+
+                $attribute = $reflector->getAttributes(MaxExclusive::class)[0] ?? null;
+                if ($attribute !== null) {
+                    $bound = $this->createDecimalBound($attribute->newInstance()->value, 'maxExclusive');
+
+                    if ($maxExclusive === null || $this->compareDecimals($bound['decimal'], $maxExclusive['decimal']) < 0) {
+                        $maxExclusive = $bound;
+                    }
+                }
+
+                $attribute = $reflector->getAttributes(MaxInclusive::class)[0] ?? null;
+                if ($attribute !== null) {
+                    $bound = $this->createDecimalBound($attribute->newInstance()->value, 'maxInclusive');
+
+                    if ($maxInclusive === null || $this->compareDecimals($bound['decimal'], $maxInclusive['decimal']) < 0) {
+                        $maxInclusive = $bound;
+                    }
+                }
+
+                $attribute = $reflector->getAttributes(MinExclusive::class)[0] ?? null;
+                if ($attribute !== null) {
+                    $bound = $this->createDecimalBound($attribute->newInstance()->value, 'minExclusive');
+
+                    if ($minExclusive === null || $this->compareDecimals($bound['decimal'], $minExclusive['decimal']) > 0) {
+                        $minExclusive = $bound;
+                    }
+                }
+
+                $attribute = $reflector->getAttributes(MinInclusive::class)[0] ?? null;
+                if ($attribute !== null) {
+                    $bound = $this->createDecimalBound($attribute->newInstance()->value, 'minInclusive');
+
+                    if ($minInclusive === null || $this->compareDecimals($bound['decimal'], $minInclusive['decimal']) > 0) {
+                        $minInclusive = $bound;
+                    }
+                }
+
+                $attribute = $reflector->getAttributes(TotalDigits::class)[0] ?? null;
+                if ($attribute !== null) {
+                    $value = $attribute->newInstance()->value;
+                    $totalDigits = $totalDigits === null ? $value : min($totalDigits, $value);
+                }
+            } while ($reflector = $reflector->getParentClass());
+        }
+
+        if ($property !== null) {
+            $attribute = $property->getAttributes(FractionDigits::class)[0] ?? null;
             if ($attribute !== null) {
-                $value = $attribute->newInstance()->value;
-                $fractionDigits = $fractionDigits === null ? $value : min($fractionDigits, $value);
+                $fractionDigits = $attribute->newInstance()->value;
             }
 
-            $attribute = $reflector->getAttributes(MaxInclusive::class)[0] ?? null;
+            $attribute = $property->getAttributes(MaxExclusive::class)[0] ?? null;
             if ($attribute !== null) {
-                $value = $attribute->newInstance()->value;
-                $decimal = $this->normalizeDecimal($value);
-
-                if ($decimal === null) {
-                    throw new RuntimeException(sprintf(
-                        'Invalid decimal value %s for maxInclusive.',
-                        $this->quoteDecimalValue($value)
-                    ));
-                }
-
-                if ($maxInclusive === null || $this->compareDecimals($decimal, $maxInclusive['decimal']) < 0) {
-                    $maxInclusive = [
-                        'literal' => $this->formatDecimalLiteral($value),
-                        'decimal' => $decimal,
-                    ];
-                }
+                $maxExclusive = $this->createDecimalBound($attribute->newInstance()->value, 'maxExclusive');
             }
 
-            $attribute = $reflector->getAttributes(MinExclusive::class)[0] ?? null;
+            $attribute = $property->getAttributes(MaxInclusive::class)[0] ?? null;
             if ($attribute !== null) {
-                $value = $attribute->newInstance()->value;
-                $decimal = $this->normalizeDecimal($value);
-
-                if ($decimal === null) {
-                    throw new RuntimeException(sprintf(
-                        'Invalid decimal value %s for minExclusive.',
-                        $this->quoteDecimalValue($value)
-                    ));
-                }
-
-                if ($minExclusive === null || $this->compareDecimals($decimal, $minExclusive['decimal']) > 0) {
-                    $minExclusive = [
-                        'literal' => $this->formatDecimalLiteral($value),
-                        'decimal' => $decimal,
-                    ];
-                }
+                $maxInclusive = $this->createDecimalBound($attribute->newInstance()->value, 'maxInclusive');
             }
 
-            $attribute = $reflector->getAttributes(MinInclusive::class)[0] ?? null;
+            $attribute = $property->getAttributes(MinExclusive::class)[0] ?? null;
             if ($attribute !== null) {
-                $value = $attribute->newInstance()->value;
-                $decimal = $this->normalizeDecimal($value);
-
-                if ($decimal === null) {
-                    throw new RuntimeException(sprintf(
-                        'Invalid decimal value %s for minInclusive.',
-                        $this->quoteDecimalValue($value)
-                    ));
-                }
-
-                if ($minInclusive === null || $this->compareDecimals($decimal, $minInclusive['decimal']) > 0) {
-                    $minInclusive = [
-                        'literal' => $this->formatDecimalLiteral($value),
-                        'decimal' => $decimal,
-                    ];
-                }
+                $minExclusive = $this->createDecimalBound($attribute->newInstance()->value, 'minExclusive');
             }
 
-            $attribute = $reflector->getAttributes(TotalDigits::class)[0] ?? null;
+            $attribute = $property->getAttributes(MinInclusive::class)[0] ?? null;
             if ($attribute !== null) {
-                $value = $attribute->newInstance()->value;
-                $totalDigits = $totalDigits === null ? $value : min($totalDigits, $value);
+                $minInclusive = $this->createDecimalBound($attribute->newInstance()->value, 'minInclusive');
             }
-        } while ($reflector = $reflector->getParentClass());
+
+            $attribute = $property->getAttributes(TotalDigits::class)[0] ?? null;
+            if ($attribute !== null) {
+                $totalDigits = $attribute->newInstance()->value;
+            }
+        }
 
         return [
             'fractionDigits' => $fractionDigits,
             'totalDigits' => $totalDigits,
+            'maxExclusive' => $maxExclusive,
             'maxInclusive' => $maxInclusive,
             'minExclusive' => $minExclusive,
             'minInclusive' => $minInclusive,
@@ -134,13 +153,13 @@ trait DecimalValidator
     }
 
     /**
-     * Wirft eine RuntimeException, sofern die übergebene Klasse Dezimalbeschränkungen
-     * deklariert und der Wert gegen eine dieser Beschränkungen verstößt. Werte, die
-     * keine Skalare oder BackedEnum Instanzen sind (z.B. DateTimeInterface), werden übersprungen.
+     * Wirft eine RuntimeException, sofern die übergebene Klasse oder Eigenschaft
+     * Dezimalbeschränkungen deklariert und der Wert gegen eine dieser Beschränkungen verstößt.
+     * Werte, die keine Skalare oder BackedEnum Instanzen sind (z.B. DateTimeInterface), werden übersprungen.
      *
-     * @param class-string $className
+     * @param null|class-string $className
      */
-    protected function assertDecimalConstraints(string $className, mixed $value): void
+    protected function assertDecimalConstraints(?string $className, mixed $value, ?ReflectionProperty $property = null): void
     {
         if ($value instanceof BackedEnum) {
             $value = $value->value;
@@ -150,11 +169,12 @@ trait DecimalValidator
             return;
         }
 
-        $facets = $this->getDecimalFacets($className);
+        $facets = $this->getDecimalFacets($className, $property);
 
         if (
             $facets['fractionDigits'] === null
             && $facets['totalDigits'] === null
+            && $facets['maxExclusive'] === null
             && $facets['maxInclusive'] === null
             && $facets['minExclusive'] === null
             && $facets['minInclusive'] === null
@@ -199,6 +219,16 @@ trait DecimalValidator
                     $actual
                 ));
             }
+        }
+
+        $maxExclusive = $facets['maxExclusive'];
+
+        if ($maxExclusive !== null && $this->compareDecimals($decimal, $maxExclusive['decimal']) >= 0) {
+            throw new RuntimeException(sprintf(
+                'Value %s is not less than maxExclusive %s.',
+                $this->quoteDecimalValue($value),
+                $maxExclusive['literal']
+            ));
         }
 
         $maxInclusive = $facets['maxInclusive'];
@@ -325,6 +355,27 @@ trait DecimalValidator
     private function countFractionDigits(array $decimal): int
     {
         return max(0, $decimal['scale']);
+    }
+
+    /**
+     * @return DecimalBound
+     */
+    private function createDecimalBound(int|float|string $value, string $facet): array
+    {
+        $decimal = $this->normalizeDecimal($value);
+
+        if ($decimal === null) {
+            throw new RuntimeException(sprintf(
+                'Invalid decimal value %s for %s.',
+                $this->quoteDecimalValue($value),
+                $facet
+            ));
+        }
+
+        return [
+            'literal' => $this->formatDecimalLiteral($value),
+            'decimal' => $decimal,
+        ];
     }
 
     private function formatDecimalLiteral(int|float|string $value): string

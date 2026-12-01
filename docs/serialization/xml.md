@@ -70,4 +70,4 @@ Use `SplObjectStorage` for collections of elements. The serializer repeats eleme
 
 ## Validation
 
-Serialization validates enumerations and patterns on simple content values. See [Validation](../validation.md).
+Serialization applies declared whitespace normalization and validates enumerations, patterns, lengths, and decimal facets on simple content values. See [Validation](../validation.md).

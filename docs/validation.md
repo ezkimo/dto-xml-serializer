@@ -1,6 +1,40 @@
 # Validation
 
-Both serializers validate simple content values against declared facets (enumeration, pattern, length, and decimal constraints).
+Both serializers validate simple content values against declared facets (enumeration, pattern, length, and decimal constraints). If `#[Whitespace]` is declared, the value is normalized before any other validation runs.
+
+## Whitespace Normalization
+
+`#[Whitespace]` applies the XSD whitespace facet to string values before validation and serialization.
+
+```php
+#[Xsd\SimpleType(name: 'NameType')]
+#[Xsd\Restriction(base: 'xsd:string')]
+#[Xsd\Whitespace(Xsd\WhitespaceType::COLLAPSE)]
+final class NameType implements ValueableInterface
+{
+    use ValueableTrait;
+}
+```
+
+The three XSD modes are available via `WhitespaceType`:
+
+| Mode | Behavior |
+| --- | --- |
+| `PRESERVE` | Keep the value unchanged |
+| `REPLACE` | Replace `#x9` (tab), `#xA` (line feed), and `#xD` (carriage return) with a space |
+| `COLLAPSE` | Apply `REPLACE`, collapse consecutive spaces, and trim leading/trailing spaces |
+
+The implementation follows the literal XSD rules. It does not use generic `\s` matching, so only tabs, line feeds, carriage returns, and literal spaces are affected. Non-breaking spaces and other Unicode whitespace characters are preserved.
+
+Whitespace can be declared on a simple type class or directly on an element or attribute property:
+
+```php
+#[Xsd\Element(namespace: Namespaces::CBC, name: 'Name', type: 'xsd:string')]
+#[Xsd\Whitespace(Xsd\WhitespaceType::COLLAPSE)]
+public string $name;
+```
+
+A property-level declaration overrides the class-level declaration. Inherited class declarations use the strictest mode: `COLLAPSE` > `REPLACE` > `PRESERVE`.
 
 ## Enumeration Validation
 
@@ -120,17 +154,18 @@ Inherited length declarations are treated as an intersection, matching XSD restr
 - Length is measured in UTF-8 characters via `mb_strlen()`, not in bytes.
 - Validation is applied during serialization and deserialization in both `XmlDtoSerializer` and `JsonDtoSerializer`.
 - Non-scalar values (e.g. `DateTimeInterface`) are skipped, consistent with enumeration and pattern validation.
-- Whitespace is not normalized; length is measured on the stored value as-is.
-- Validation order is enumeration, then pattern, then length.
+- Declared whitespace normalization is applied before the length is measured.
+- Validation order is whitespace normalization, enumeration, pattern, length, then decimal facets.
 
 ## Decimal Validation
 
-`fractionDigits`, `maxInclusive`, and `minExclusive` are validated via `DecimalValidator` (separate from enumeration, pattern, and length validation).
+`fractionDigits`, `maxExclusive`, `maxInclusive`, and `minExclusive` are validated via `DecimalValidator` (separate from enumeration, pattern, and length validation). Decimal facets can be declared on a simple type class or directly on an element or attribute property; property-level declarations override the class-level declaration for the same facet.
 
 ```php
 #[Xsd\SimpleType(name: 'AmountType')]
 #[Xsd\Restriction(base: 'xsd:decimal')]
 #[Xsd\FractionDigits(2)]
+#[Xsd\MaxExclusive('1000000')]
 #[Xsd\MaxInclusive('999999.99')]
 #[Xsd\MinExclusive('0')]
 final class AmountType implements ValueableInterface
@@ -151,6 +186,14 @@ If a value has too many fractional digits, a `RuntimeException` is thrown:
 
 ```
 Value '12.345' has more than 2 fraction digits (3).
+```
+
+### MaxExclusive
+
+`maxExclusive` is exclusive: a value must be strictly less than the bound.
+
+```
+Value '100.00' is not less than maxExclusive 100.00.
 ```
 
 ### MaxInclusive
@@ -174,6 +217,7 @@ Value '0' is not greater than minExclusive 0.
 Inherited decimal declarations are treated as an intersection, matching XSD restriction derivation:
 
 - effective `fractionDigits` = lowest declaration in the inheritance chain
+- effective `maxExclusive` = lowest declaration in the inheritance chain
 - effective `maxInclusive` = lowest declaration in the inheritance chain
 - effective `minExclusive` = highest declaration in the inheritance chain
 
@@ -181,7 +225,7 @@ Inherited decimal declarations are treated as an intersection, matching XSD rest
 
 Bounds are compared as normalized decimal strings rather than floats, so values near the boundary and values above `2^53` are compared exactly. No `ext-bcmath` dependency is required.
 
-`maxInclusive` and `minExclusive` accept `int`, `float`, or `string`. Passing a string is recommended for high-precision bounds:
+`maxExclusive`, `maxInclusive`, and `minExclusive` accept `int`, `float`, or `string`. Passing a string is recommended for high-precision bounds:
 
 ```php
 #[Xsd\MaxInclusive('9007199254740993')]
@@ -202,4 +246,5 @@ Non-scalar values (e.g. `DateTimeInterface`) are skipped, consistent with the ot
 - Validation is applied during serialization and deserialization in both `XmlDtoSerializer` and `JsonDtoSerializer`.
 - `BackedEnum` values are unwrapped before validation.
 - Normalization accepts `int`, `float`, and numeric strings, including leading signs and exponent notation produced by PHP float-to-string conversion.
-- Validation order is enumeration, pattern, length, then decimal facets.
+- Property-level decimal facets override class-level facets of the same name.
+- Validation order is whitespace normalization, enumeration, pattern, length, then decimal facets.

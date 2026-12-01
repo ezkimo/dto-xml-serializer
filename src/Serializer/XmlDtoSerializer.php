@@ -35,6 +35,7 @@ class XmlDtoSerializer implements AdapterInterface
     use EnumerationValidator;
     use PatternValidator;
     use StringLengthValidator;
+    use WhitespaceValidator;
 
     /**
      * Zwischengespeicherte Zuordnung von Namespace URI zu Namespace Prefix.
@@ -427,11 +428,11 @@ class XmlDtoSerializer implements AdapterInterface
         $value = $element->getValue($object);
 
         if (is_object($value) && $value instanceof ValueableInterface) {
-            $this->assertEnumerationValue($value::class, $value->getValue());
-            $result = $value->getValue();
+            $result = $this->normalizeWhitespace($value->getValue(), $value::class, $element);
+            $this->assertEnumerationValue($value::class, $result);
             $this->assertPatternValues($value::class, $result);
             $this->assertStringLength($value::class, $result);
-            $this->assertDecimalConstraints($value::class, $result);
+            $this->assertDecimalConstraints($value::class, $result, $element);
 
             if ($result instanceof DateTimeInterface) {
                 $rootClassName = $this->getRootClass($value::class);
@@ -452,7 +453,8 @@ class XmlDtoSerializer implements AdapterInterface
                 }
             }
         } elseif (is_scalar($value)) {
-            $result = $value;
+            $result = $this->normalizeWhitespace($value, null, $element);
+            $this->assertDecimalConstraints(null, $result, $element);
         }
 
         if (is_bool($result)) {
@@ -648,11 +650,15 @@ class XmlDtoSerializer implements AdapterInterface
                     } else {
                         $instanceValue = '';
                         if ($instance instanceof ValueableInterface) {
-                            $this->assertEnumerationValue($instance::class, $instance->getValue());
-                            $this->assertPatternValues($instance::class, $instance->getValue());
-                            $this->assertStringLength($instance::class, $instance->getValue());
-                            $this->assertDecimalConstraints($instance::class, $instance->getValue());
-                            $instanceValue = $instance->getValue();
+                            $instanceValue = $this->normalizeWhitespace(
+                                $instance->getValue(),
+                                $instance::class,
+                                $property,
+                            );
+                            $this->assertEnumerationValue($instance::class, $instanceValue);
+                            $this->assertPatternValues($instance::class, $instanceValue);
+                            $this->assertStringLength($instance::class, $instanceValue);
+                            $this->assertDecimalConstraints($instance::class, $instanceValue, $property);
                         }
 
                         $child = $dom->createElementNs(
@@ -698,7 +704,9 @@ class XmlDtoSerializer implements AdapterInterface
             $attributeValue = $attribute->getValue($reference);
 
             if ($attributeValue !== null) {
-                $element->setAttribute($attributeAttribute->name ?? $attribute->getName(), $attributeValue);
+                $attributeValue = $this->normalizeWhitespace($attributeValue, null, $attribute);
+                $this->assertDecimalConstraints(null, $attributeValue, $attribute);
+                $element->setAttribute($attributeAttribute->name ?? $attribute->getName(), strval($attributeValue));
             }
         }
 

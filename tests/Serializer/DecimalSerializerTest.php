@@ -9,6 +9,7 @@ use MMNewmedia\Serializer\XmlDtoSerializer;
 use MMNewmedia\Tests\Fixtures\CombinedDecimalType;
 use MMNewmedia\Tests\Fixtures\FractionDigitsType;
 use MMNewmedia\Tests\Fixtures\InheritedDecimalType;
+use MMNewmedia\Tests\Fixtures\MaxExclusiveType;
 use MMNewmedia\Tests\Fixtures\MaxInclusiveType;
 use MMNewmedia\Tests\Fixtures\MinExclusiveType;
 use MMNewmedia\Tests\Fixtures\MinInclusiveType;
@@ -137,6 +138,29 @@ final class DecimalSerializerTest extends TestCase
         );
     }
 
+    public function testXmlSerializeAcceptsValueBelowMaxExclusive(): void
+    {
+        $xml = $this->xmlSerializer->serialize(self::dto(maxExclusive: '99.99'));
+
+        self::assertStringContainsString('<inv:MaxExclusive>99.99</inv:MaxExclusive>', $xml);
+    }
+
+    public function testXmlSerializeRejectsValueEqualToMaxExclusive(): void
+    {
+        $this->assertXmlRejects(
+            "Value '100.00' is not less than maxExclusive 100.00.",
+            self::dto(maxExclusive: '100.00')
+        );
+    }
+
+    public function testXmlSerializeRejectsValueAboveMaxExclusive(): void
+    {
+        $this->assertXmlRejects(
+            "Value '100.01' is not less than maxExclusive 100.00.",
+            self::dto(maxExclusive: '100.01')
+        );
+    }
+
     public function testXmlSerializeRejectsValueEqualToMinExclusive(): void
     {
         $this->assertXmlRejects(
@@ -166,6 +190,14 @@ final class DecimalSerializerTest extends TestCase
         $this->assertXmlRejects(
             "Value '50.01' is greater than maxInclusive 50.00.",
             self::dto(inheritedDecimal: '50.01')
+        );
+    }
+
+    public function testXmlSerializeUsesStrictestInheritedMaxExclusive(): void
+    {
+        $this->assertXmlRejects(
+            "Value '75' is not less than maxExclusive 75.",
+            self::dto(inheritedDecimal: '75')
         );
     }
 
@@ -241,6 +273,29 @@ final class DecimalSerializerTest extends TestCase
         $this->assertJsonSerializeRejects(
             "Value '100.01' is greater than maxInclusive 100.00.",
             self::dto(maxInclusive: '100.01')
+        );
+    }
+
+    public function testJsonSerializeAcceptsValueBelowMaxExclusive(): void
+    {
+        $data = json_decode($this->jsonSerializer->serialize(self::dto(maxExclusive: '99.99')), true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertSame('99.99', $data['TestDecimal']['MaxExclusive']);
+    }
+
+    public function testJsonSerializeRejectsValueEqualToMaxExclusive(): void
+    {
+        $this->assertJsonSerializeRejects(
+            "Value '100.00' is not less than maxExclusive 100.00.",
+            self::dto(maxExclusive: '100.00')
+        );
+    }
+
+    public function testJsonSerializeRejectsValueAboveMaxExclusive(): void
+    {
+        $this->assertJsonSerializeRejects(
+            "Value '100.01' is not less than maxExclusive 100.00.",
+            self::dto(maxExclusive: '100.01')
         );
     }
 
@@ -324,6 +379,30 @@ final class DecimalSerializerTest extends TestCase
         );
     }
 
+    public function testJsonUnserializeAcceptsValueBelowMaxExclusive(): void
+    {
+        $dto = $this->jsonSerializer->unserialize(self::json(maxExclusive: '99.99'));
+
+        self::assertInstanceOf(TestDecimalType::class, $dto);
+        self::assertSame('99.99', $dto->maxExclusive?->getValue());
+    }
+
+    public function testJsonUnserializeRejectsValueEqualToMaxExclusive(): void
+    {
+        $this->assertJsonUnserializeRejects(
+            "Value '100.00' is not less than maxExclusive 100.00.",
+            self::json(maxExclusive: '100.00')
+        );
+    }
+
+    public function testJsonUnserializeRejectsValueAboveMaxExclusive(): void
+    {
+        $this->assertJsonUnserializeRejects(
+            "Value '100.01' is not less than maxExclusive 100.00.",
+            self::json(maxExclusive: '100.01')
+        );
+    }
+
     public function testJsonUnserializeRejectsValueEqualToMinExclusive(): void
     {
         $this->assertJsonUnserializeRejects(
@@ -389,6 +468,7 @@ final class DecimalSerializerTest extends TestCase
         string|int|float $preciseMaxInclusive = '9007199254740993',
         string|int|float|null $minInclusive = null,
         string|int|float|null $totalDigits = null,
+        string|int|float|null $maxExclusive = null,
     ): TestDecimalType {
         $fractionDigitsType = new FractionDigitsType();
         $fractionDigitsType->setValue($fractionDigits);
@@ -420,6 +500,12 @@ final class DecimalSerializerTest extends TestCase
             $totalDigitsType->setValue($totalDigits);
         }
 
+        $maxExclusiveType = null;
+        if ($maxExclusive !== null) {
+            $maxExclusiveType = new MaxExclusiveType();
+            $maxExclusiveType->setValue($maxExclusive);
+        }
+
         return new TestDecimalType(
             $fractionDigitsType,
             $maxInclusiveType,
@@ -429,6 +515,7 @@ final class DecimalSerializerTest extends TestCase
             $preciseMaxInclusiveType,
             $minInclusiveType,
             $totalDigitsType,
+            $maxExclusiveType,
         );
     }
 
@@ -439,19 +526,23 @@ final class DecimalSerializerTest extends TestCase
         string $inheritedDecimal = '49.99',
         string $combined = '999.99',
         string $preciseMaxInclusive = '9007199254740993',
+        ?string $maxExclusive = null,
     ): string {
-        return json_encode(
-            [
-                'TestDecimal' => [
-                    'FractionDigits' => $fractionDigits,
-                    'MaxInclusive' => $maxInclusive,
-                    'MinExclusive' => $minExclusive,
-                    'InheritedDecimal' => $inheritedDecimal,
-                    'Combined' => $combined,
-                    'PreciseMaxInclusive' => $preciseMaxInclusive,
-                ],
+        $data = [
+            'TestDecimal' => [
+                'FractionDigits' => $fractionDigits,
+                'MaxInclusive' => $maxInclusive,
+                'MinExclusive' => $minExclusive,
+                'InheritedDecimal' => $inheritedDecimal,
+                'Combined' => $combined,
+                'PreciseMaxInclusive' => $preciseMaxInclusive,
             ],
-            JSON_THROW_ON_ERROR
-        );
+        ];
+
+        if ($maxExclusive !== null) {
+            $data['TestDecimal']['MaxExclusive'] = $maxExclusive;
+        }
+
+        return json_encode($data, JSON_THROW_ON_ERROR);
     }
 }
