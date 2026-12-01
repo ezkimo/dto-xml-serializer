@@ -245,6 +245,59 @@ final class NameType implements ValueableInterface
 }
 ```
 
+## Whitespace
+
+Controls whitespace normalization for string values. The facet is applied before every other validator and before serialization.
+
+**XSD:**
+```xml
+<xs:simpleType name="NameType">
+  <xs:restriction base="xs:string">
+    <xs:whitespace value="collapse"/>
+  </xs:restriction>
+</xs:simpleType>
+```
+
+**PHP:**
+```php
+#[Xsd\SimpleType(name: 'NameType')]
+#[Xsd\Restriction(base: 'xsd:string')]
+#[Xsd\Whitespace(Xsd\WhitespaceType::COLLAPSE)]
+final class NameType implements ValueableInterface
+{
+    use ValueableTrait;
+}
+```
+
+### `#[Whitespace]` Properties
+
+| Property | XSD | Description |
+| --- | --- | --- |
+| `value` | `@value` | Whitespace mode (required) |
+| `id` | `@id` | Unique ID |
+
+Targets: `TARGET_CLASS \| TARGET_PROPERTY`
+
+The `WhitespaceType` enum provides the XSD modes:
+
+| Case | XSD value | Behavior |
+| --- | --- | --- |
+| `PRESERVE` | `preserve` | Keep the value unchanged |
+| `REPLACE` | `replace` | Replace tab, line feed, and carriage return with a space |
+| `COLLAPSE` | `collapse` | Apply `replace`, collapse consecutive spaces, and trim leading/trailing spaces |
+
+Only `#x9`, `#xA`, `#xD`, and literal spaces are affected. Other Unicode whitespace is preserved.
+
+Whitespace can also be declared on an element or attribute property:
+
+```php
+#[Xsd\Element(namespace: Namespaces::CBC, name: 'Name', type: 'xsd:string')]
+#[Xsd\Whitespace(Xsd\WhitespaceType::COLLAPSE)]
+public string $name;
+```
+
+A property-level declaration overrides the class-level declaration. Inherited declarations use the strictest mode: `COLLAPSE` > `REPLACE` > `PRESERVE`.
+
 ## FractionDigits
 
 Maximum number of digits in the fractional part of a decimal value.
@@ -319,6 +372,41 @@ The value can be passed as `int`, `float`, or `string`. Use a string for exact d
 #[Xsd\MaxInclusive('9007199254740993')]
 ```
 
+## MaxExclusive
+
+Maximum allowed value, excluding the bound itself.
+
+**XSD:**
+```xml
+<xs:simpleType name="AmountType">
+  <xs:restriction base="xs:decimal">
+    <xs:maxExclusive value="1000000"/>
+  </xs:restriction>
+</xs:simpleType>
+```
+
+**PHP:**
+```php
+#[Xsd\SimpleType(name: 'AmountType')]
+#[Xsd\Restriction(base: 'xsd:decimal')]
+#[Xsd\MaxExclusive('1000000')]
+final class AmountType implements ValueableInterface
+{
+    use ValueableTrait;
+}
+```
+
+### `#[MaxExclusive]` Properties
+
+| Property | XSD | Description |
+| --- | --- | --- |
+| `value` | `@value` | Maximum allowed value, exclusive (required) |
+| `id` | `@id` | Unique ID |
+
+Targets: `TARGET_CLASS \| TARGET_PROPERTY`
+
+Like `MaxInclusive`, the value can be passed as `int`, `float`, or `string`. Use a string for exact decimal precision.
+
 ## MinExclusive
 
 Minimum allowed value, excluding the bound itself.
@@ -360,6 +448,7 @@ Like `MaxInclusive`, the value can be passed as `int`, `float`, or `string`.
 #[Xsd\SimpleType(name: 'AmountType')]
 #[Xsd\Restriction(base: 'xsd:decimal')]
 #[Xsd\FractionDigits(2)]
+#[Xsd\MaxExclusive('1000000')]
 #[Xsd\MaxInclusive('999999.99')]
 #[Xsd\MinExclusive('0')]
 final class AmountType implements ValueableInterface
@@ -371,9 +460,11 @@ final class AmountType implements ValueableInterface
 ## Notes
 
 - For enumerated simple types, the recommended pattern is `#[SimpleType] + #[Restriction] + #[Enumeration]` (see [Migration Guide](../migration.md)).
-- Both serializers enforce validation for Enumerations, Patterns, MinLength, MaxLength, FractionDigits, MaxInclusive, and MinExclusive at runtime.
+- Both serializers enforce validation for Enumerations, Patterns, MinLength, MaxLength, FractionDigits, MaxExclusive, MaxInclusive, MinExclusive, and Whitespace at runtime.
 - Length is measured in UTF-8 characters via `mb_strlen()`, not in bytes.
 - Inherited length declarations are combined using the strictest constraint: the highest `minLength` and the lowest `maxLength` win.
-- Inherited decimal facets are combined using the strictest constraint: the lowest `fractionDigits`, the lowest `maxInclusive`, and the highest `minExclusive` win.
+- Inherited decimal facets are combined using the strictest constraint: the lowest `fractionDigits`, the lowest `maxExclusive`, the lowest `maxInclusive`, and the highest `minExclusive` win.
+- Decimal facets and whitespace can be declared on properties. A property-level declaration overrides the class-level declaration for the same facet.
 - Decimal bounds are compared as normalized decimal strings rather than floats, so no `ext-bcmath` dependency is required.
+- Whitespace is normalized before validation and serialization. Without an explicit `#[Whitespace]`, no normalization is applied.
 - `ValueableInterface` + `ValueableTrait` provide `getValue()`/`setValue()` for simple content.

@@ -39,6 +39,7 @@ class JsonDtoSerializer implements AdapterInterface
     use EnumerationValidator;
     use PatternValidator;
     use StringLengthValidator;
+    use WhitespaceValidator;
 
     /**
      * Zuordnung des JSON Wurzelelementnamens zu der fqcn des DTOs.
@@ -245,12 +246,12 @@ class JsonDtoSerializer implements AdapterInterface
             if ($value instanceof SplObjectStorage) {
                 $result[$name] = [];
                 foreach ($value as $instance) {
-                    $result[$name][] = $this->valueToArray($instance, $element);
+                    $result[$name][] = $this->valueToArray($instance, $element, $property);
                 }
                 continue;
             }
 
-            $result[$name] = $this->valueToArray($value, $element);
+            $result[$name] = $this->valueToArray($value, $element, $property);
         }
 
         return $result;
@@ -259,18 +260,24 @@ class JsonDtoSerializer implements AdapterInterface
     /**
      * Wandelt einen Eigenschaftswert in seine JSON Repräsentation um.
      */
-    protected function valueToArray(mixed $value, ReflectionAttribute $element): mixed
-    {
+    protected function valueToArray(
+        mixed $value,
+        ReflectionAttribute $element,
+        ?ReflectionProperty $property = null,
+    ): mixed {
         if ($value instanceof ValueableInterface) {
-            return $this->leafToArray($value);
+            return $this->leafToArray($value, $property);
         }
+
+        $value = $this->normalizeWhitespace($value, null, $property);
+        $this->assertDecimalConstraints(null, $value, $property);
 
         if ($value instanceof DateTimeInterface) {
             return $this->formatDateTime($value, $element->newInstance()->type);
         }
 
         if ($value instanceof BackedEnum) {
-            return $value->value;
+            return $this->normalizeWhitespace($value->value, null, $property);
         }
 
         if (is_object($value)) {
@@ -284,22 +291,25 @@ class JsonDtoSerializer implements AdapterInterface
      * Wandelt einen Simple Content Typ in seine JSON Repräsentation um. Besitzt der Typ Attribute,
      * werden diese als eigene Keys abgebildet und der Inhalt unter dem key "value" abgelegt.
      */
-    protected function leafToArray(object $leaf): mixed
+    protected function leafToArray(object $leaf, ?ReflectionProperty $property = null): mixed
     {
         $result = [];
 
-        foreach ($this->getAttributeProperties($leaf::class) as $property) {
-            $attribute = $this->getAttribute($property, Attribute::class);
-            $attributeValue = $property->getValue($leaf);
+        foreach ($this->getAttributeProperties($leaf::class) as $attributeProperty) {
+            $attribute = $this->getAttribute($attributeProperty, Attribute::class);
+            $attributeValue = $attributeProperty->getValue($leaf);
 
             if ($attribute === null || $attributeValue === null) {
                 continue;
             }
 
-            $result[$this->getAttributeName($property, $attribute)] = $attributeValue;
+            $attributeValue = $this->normalizeWhitespace($attributeValue, null, $attributeProperty);
+            $this->assertDecimalConstraints(null, $attributeValue, $attributeProperty);
+
+            $result[$this->getAttributeName($attributeProperty, $attribute)] = $attributeValue;
         }
 
-        $value = $this->normalizeValue($leaf->getValue(), $leaf::class);
+        $value = $this->normalizeValue($leaf->getValue(), $leaf::class, $property);
 
         if ($result !== []) {
             if ($value !== null) {
@@ -315,12 +325,16 @@ class JsonDtoSerializer implements AdapterInterface
     /**
      * Normalisiert den Wert eines Simple Content Typs für die JSON Ausgabe.
      */
-    protected function normalizeValue(mixed $value, string $className): mixed
-    {
+    protected function normalizeValue(
+        mixed $value,
+        string $className,
+        ?ReflectionProperty $property = null,
+    ): mixed {
+        $value = $this->normalizeWhitespace($value, $className, $property);
         $this->assertEnumerationValue($className, $value);
         $this->assertPatternValues($className, $value);
         $this->assertStringLength($className, $value);
-        $this->assertDecimalConstraints($className, $value);
+        $this->assertDecimalConstraints($className, $value, $property);
 
         if ($value instanceof DateTimeInterface) {
             return $this->formatDateTime($value, $this->getExtensionBase($className));
@@ -393,14 +407,18 @@ class JsonDtoSerializer implements AdapterInterface
     /**
      * Wandelt einen JSON Wert in das Objekt der übergebenen Klasse um.
      */
-    protected function arrayToObject(string $className, mixed $data): mixed
+    protected function arrayToObject(string $className, mixed $data, ?ReflectionProperty $property = null): mixed
     {
         if (!class_exists($className)) {
-            return $this->convertScalar($data, $className);
+            $value = $this->convertScalar($data, $className);
+            $value = $this->normalizeWhitespace($value, null, $property);
+            $this->assertDecimalConstraints(null, $value, $property);
+
+            return $value;
         }
 
         if (is_a($className, ValueableInterface::class, true)) {
-            return $this->arrayToValueable($className, $data);
+            return $this->arrayToValueable($className, $data, $property);
         }
 
         if (!is_array($data)) {
@@ -445,14 +463,18 @@ class JsonDtoSerializer implements AdapterInterface
 
                 $collection = new SplObjectStorage();
                 foreach ($raw as $item) {
-                    $collection->offsetSet($this->arrayToObject($this->getElementType($property, $element), $item));
+                    $collection->offsetSet($this->arrayToObject(
+                        $this->getElementType($property, $element),
+                        $item,
+                        $property,
+                    ));
                 }
 
                 $arguments[$property->getName()] = $collection;
                 continue;
             }
 
-            $value = $this->arrayToObject($this->getElementType($property, $element), $raw);
+            $value = $this->arrayToObject($this->getElementType($property, $element), $raw, $property);
             $arguments[$property->getName()] = $this->coerceToPropertyType($value, $property);
         }
 
@@ -502,8 +524,11 @@ class JsonDtoSerializer implements AdapterInterface
     /**
      * Erzeugt einen Simple Content Typ aus einem skalaren Wert bzw. einem Array mit Attributen.
      */
-    protected function arrayToValueable(string $className, mixed $data): object
-    {
+    protected function arrayToValueable(
+        string $className,
+        mixed $data,
+        ?ReflectionProperty $property = null,
+    ): object {
         if (is_array($data)) {
             $value = array_key_exists('value', $data) ? $data['value'] : null;
             $attributeData = $data;
@@ -517,16 +542,18 @@ class JsonDtoSerializer implements AdapterInterface
         $arguments = [];
         $knownKeys = [];
 
-        foreach ($attributeProperties as $property) {
-            $attribute = $this->getAttribute($property, Attribute::class);
-            $name = $this->getAttributeName($property, $attribute);
+        foreach ($attributeProperties as $attributeProperty) {
+            $attribute = $this->getAttribute($attributeProperty, Attribute::class);
+            $name = $this->getAttributeName($attributeProperty, $attribute);
             $knownKeys[$name] = true;
 
             if (!array_key_exists($name, $attributeData)) {
                 continue;
             }
 
-            $arguments[$property->getName()] = $attributeData[$name];
+            $attributeValue = $this->normalizeWhitespace($attributeData[$name], null, $attributeProperty);
+            $this->assertDecimalConstraints(null, $attributeValue, $attributeProperty);
+            $arguments[$attributeProperty->getName()] = $attributeValue;
         }
 
         $this->assertNoUnknownKeys($attributeData, $knownKeys, $className);
@@ -535,10 +562,11 @@ class JsonDtoSerializer implements AdapterInterface
         $object = $reflector->newInstanceArgs($this->completeRequiredArguments($reflector, $arguments));
 
         $converted = $this->convertValue($value, $className);
+        $converted = $this->normalizeWhitespace($converted, $className, $property);
         $this->assertEnumerationValue($className, $converted);
         $this->assertPatternValues($className, $converted);
         $this->assertStringLength($className, $converted);
-        $this->assertDecimalConstraints($className, $converted);
+        $this->assertDecimalConstraints($className, $converted, $property);
 
         if ($converted !== null) {
             $object->setValue($converted);

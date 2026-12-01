@@ -87,3 +87,5 @@ The release workflow checks out the repository and passes `--repo "${{ github.re
 - Added `#[FractionDigits]`, `#[MaxInclusive]`, and `#[MinExclusive]` attributes for `xsd:decimal` simple type restrictions (issue #19)
 - Added `DecimalValidator` trait; values are compared as exact normalized decimal strings, inherited facets use the strictest constraint, and non-decimal values throw a `RuntimeException`
 - Decimal validation enforced by both serializers during serialization and by `JsonDtoSerializer` during deserialization
+- Added `#[MaxExclusive]` for `xsd:decimal`; property-level decimal facets now override class-level facets (issue #38)
+- Added `#[Whitespace]` and `WhitespaceType`; whitespace is normalized before all validators, with `collapse` > `replace` > `preserve` for inherited declarations (issue #39)

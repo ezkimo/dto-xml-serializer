@@ -50,4 +50,4 @@ Example:
 
 ## Validation
 
-Deserialization and serialization validate enumerations and patterns. See [Validation](../validation.md).
+Deserialization and serialization apply declared whitespace normalization and validate enumerations, patterns, lengths, and decimal facets. See [Validation](../validation.md).

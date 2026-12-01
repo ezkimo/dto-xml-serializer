@@ -39,5 +39,8 @@ final readonly class TestDecimalType
         #[Xsd\Element(namespace: Namespaces::CBC, name: 'TotalDigits', type: TotalDigitsType::class)]
         #[Xsd\Sequence(position: 8)]
         public ?TotalDigitsType $totalDigits = null,
+        #[Xsd\Element(namespace: Namespaces::CBC, name: 'MaxExclusive', type: MaxExclusiveType::class)]
+        #[Xsd\Sequence(position: 9)]
+        public ?MaxExclusiveType $maxExclusive = null,
     ) {}
 }
