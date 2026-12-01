@@ -38,8 +38,10 @@ class XmlDtoSerializer implements AdapterInterface
     use ChoiceValidator;
     use DecimalValidator;
     use EnumerationValidator;
+    use ListValidator;
     use PatternValidator;
     use StringLengthValidator;
+    use UnionValidator;
     use WhitespaceValidator;
 
     /**
@@ -521,6 +523,24 @@ class XmlDtoSerializer implements AdapterInterface
         $result = null;
         $value = $element->getValue($object);
 
+        $className = $value instanceof ValueableInterface ? $value::class : null;
+        $listType = $this->getListType($className, $element);
+        $unionType = $this->getUnionType($className, $element);
+
+        if ($listType !== null) {
+            return $this->formatListForXml(
+                $value instanceof ValueableInterface ? $value->getValue() : $value,
+                $listType,
+            );
+        }
+
+        if ($unionType !== null) {
+            return $this->formatUnionForXml(
+                $unionType,
+                $value instanceof ValueableInterface ? $value->getValue() : $value,
+            );
+        }
+
         if (is_object($value) && $value instanceof ValueableInterface) {
             $result = $this->normalizeWhitespace($value->getValue(), $value::class, $element);
             $this->assertEnumerationValue($value::class, $result);
@@ -712,7 +732,15 @@ class XmlDtoSerializer implements AdapterInterface
 
             // Wert der Eigenschaft ermitteln.
             $value = $property->getValue($dto);
-            if ($value === null || ($value instanceof SplObjectStorage && $value->count() === 0)) {
+            if ($value === null) {
+                continue;
+            }
+
+            if (
+                $value instanceof SplObjectStorage
+                && $value->count() === 0
+                && $this->getListType(null, $property) === null
+            ) {
                 continue;
             }
 
@@ -745,7 +773,11 @@ class XmlDtoSerializer implements AdapterInterface
             }
 
             // collections ein und des selben komplexen Typen als Kindknoten serialisieren
-            elseif ($value instanceof SplObjectStorage && $elementAttribute->newInstance()->maxOccurs > 1) {
+            elseif (
+                $value instanceof SplObjectStorage
+                && $elementAttribute->newInstance()->maxOccurs > 1
+                && $this->getListType(null, $property) === null
+            ) {
                 foreach ($value as $instance) {
                     if ($this->isComplexType($instance::class)) {
                         $child = $dom->createElementNs($nodeNamespace, $qualifiedName);

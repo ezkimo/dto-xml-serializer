@@ -248,3 +248,15 @@ Non-scalar values (e.g. `DateTimeInterface`) are skipped, consistent with the ot
 - Normalization accepts `int`, `float`, and numeric strings, including leading signs and exponent notation produced by PHP float-to-string conversion.
 - Property-level decimal facets override class-level facets of the same name.
 - Validation order is whitespace normalization, enumeration, pattern, length, then decimal facets.
+
+## List Validation
+
+`#[ListType]` validates every item against its `itemType` before serialization and after JSON deserialization. Item DTOs use the same enumeration, pattern, length, and decimal validators as other simple content. Built-in item types such as `xsd:int` or `xsd:boolean` are checked against their XSD lexical space.
+
+See [List Types](mapping/list-types.md).
+
+## Union Validation
+
+`#[UnionType]` walks `memberTypes` in declaration order and applies the same enumeration, pattern, length, and decimal validators to DTO members, or the XSD lexical check to built-in members. The first matching member wins; if none matches, a `RuntimeException` is thrown.
+
+See [Union Types](mapping/union-types.md).
