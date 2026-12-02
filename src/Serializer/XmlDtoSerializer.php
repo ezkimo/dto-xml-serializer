@@ -39,6 +39,7 @@ class XmlDtoSerializer implements AdapterInterface
 {
     use AllValidator;
     use AnyValidator;
+    use AssertionValidator;
     use ChoiceValidator;
     use DecimalValidator;
     use EnumerationValidator;
@@ -908,6 +909,7 @@ class XmlDtoSerializer implements AdapterInterface
         $this->assertChoiceGroups($dto);
         $this->assertAnyConstraints($dto);
         $this->assertAnyAttributeConstraints($dto);
+        $this->assertAssertions($dto);
 
         $reflector = new ReflectionClass($dto);
         $schema = $reflector->getAttributes(Schema::class)[0] ?? false;

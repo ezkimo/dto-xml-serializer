@@ -392,6 +392,80 @@ Targets: `TARGET_CLASS`
 
 > The type prefix is derived from the configured namespace map. The `xsi` prefix is reserved for `http://www.w3.org/2001/XMLSchema-instance`; both the XSI namespace and the type namespace are declared on the root element. A missing name, namespace, or prefix throws an exception. Classes without `#[XsiType]` keep their current output unchanged, and `JsonDtoSerializer` is unaffected. The root element itself may also carry `xsi:type`. Mapping `xsi:type` back to a class during XML deserialization is not supported while `xmlToDto()` is a stub.
 
+## Assertions
+
+`#[Assertion]` maps the purpose of `xs:assert` from XSD 1.1: a repeatable, class-level constraint that may refer to more than one property. Instead of an XPath expression, an assertion is a PHP class implementing `AssertionInterface`.
+
+**XSD:**
+```xml
+<xs:complexType name="InvoiceType">
+  <xs:sequence>...</xs:sequence>
+  <xs:assert test="NetAmount &lt;= GrossAmount"/>
+</xs:complexType>
+```
+
+**PHP:**
+```php
+use MMNewmedia\Xsd;
+
+#[Xsd\ComplexType(name: 'InvoiceType')]
+#[Xsd\Assertion(
+    assertion: AmountAssertion::class,
+    message: 'netAmount must not exceed grossAmount.',
+)]
+#[Xsd\Assertion(
+    assertion: CurrencyAssertion::class,
+    message: 'currency must be EUR or USD.',
+)]
+final readonly class Invoice
+{
+    public function __construct(
+        #[Xsd\Element(name: 'NetAmount', type: 'xsd:decimal')]
+        #[Xsd\Sequence(position: 1)]
+        public float $netAmount,
+
+        #[Xsd\Element(name: 'GrossAmount', type: 'xsd:decimal')]
+        #[Xsd\Sequence(position: 2)]
+        public float $grossAmount,
+
+        #[Xsd\Element(name: 'Currency', type: 'xsd:string')]
+        #[Xsd\Sequence(position: 3)]
+        public string $currency,
+    ) {}
+}
+
+final readonly class AmountAssertion implements Xsd\AssertionInterface
+{
+    public static function check(object $dto): bool
+    {
+        return $dto instanceof Invoice
+            && $dto->netAmount <= $dto->grossAmount;
+    }
+}
+```
+
+### `#[Assertion]` Properties
+
+| Property | XSD | Description |
+| --- | --- | --- |
+| `assertion` | - | `class-string<AssertionInterface>` with a public static `check()` method |
+| `message` | - | Optional message used verbatim when the assertion fails |
+| `id` | - | Optional identifier for tooling and documentation |
+
+Targets: `TARGET_CLASS | IS_REPEATABLE`
+
+### Inheritance and Failure Behavior
+
+- Assertions declared on parent classes apply to derived classes. A child class may add assertions but cannot remove or override inherited ones.
+- Parent-class assertions are evaluated before child-class assertions; within one class, declaration order applies.
+- All assertions are combined with AND semantics. Evaluation stops at the first failure.
+- A failed assertion throws a `RuntimeException`. A declared `message` is used verbatim; otherwise the exception names the failed assertion and the DTO class.
+- An assertion class that does not exist, does not implement `AssertionInterface`, or does not provide a public static `check()` method throws a clear `RuntimeException`.
+
+Assertions are checked before XML serialization, before JSON serialization, and after JSON deserialization once the object has been constructed. Root objects and nested complex objects are both validated. Assertions are pure checks and must not mutate the DTO.
+
+> This feature emulates the purpose of XSD 1.1 assertions, not their syntax. There is no XPath or XPath 2.0 evaluation, no expression-language dependency, and no property-level assertion. It does not replace schema validation and does not affect enumeration, pattern, length, decimal, whitespace, list, union, choice, or wildcard validation.
+
 ## Collections
 
 Collections of elements are represented with `SplObjectStorage`:
