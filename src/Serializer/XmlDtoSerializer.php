@@ -21,10 +21,13 @@ use MMNewmedia\Xsd\Attribute;
 use MMNewmedia\Xsd\ComplexType;
 use MMNewmedia\Xsd\Element;
 use MMNewmedia\Xsd\Extension;
+use MMNewmedia\Xsd\MixedContent;
 use MMNewmedia\Xsd\RootElement;
 use MMNewmedia\Xsd\Schema;
 use MMNewmedia\Xsd\Sequence;
 use MMNewmedia\Xsd\SimpleContent;
+use MMNewmedia\Xsd\Text;
+use MMNewmedia\Xsd\XsiType;
 use Override;
 use ReflectionAttribute;
 use ReflectionClass;
@@ -34,6 +37,7 @@ use SplObjectStorage;
 
 class XmlDtoSerializer implements AdapterInterface
 {
+    use AllValidator;
     use AnyValidator;
     use ChoiceValidator;
     use DecimalValidator;
@@ -43,6 +47,16 @@ class XmlDtoSerializer implements AdapterInterface
     use StringLengthValidator;
     use UnionValidator;
     use WhitespaceValidator;
+
+    /**
+     * Reservierter Namespace für xsi:type.
+     */
+    private const string XSI_NAMESPACE = 'http://www.w3.org/2001/XMLSchema-instance';
+
+    /**
+     * Reservierter Prefix für den XSI Namespace.
+     */
+    private const string XSI_PREFIX = 'xsi';
 
     /**
      * Zwischengespeicherte Zuordnung von Namespace URI zu Namespace Prefix.
@@ -127,6 +141,7 @@ class XmlDtoSerializer implements AdapterInterface
 
         $this->declareNamespaces($rootNode, $usedNamespaces);
         $this->setElementAttributes($rootNode, $dto);
+        $this->applyXsiType($rootNode, $dto);
 
         $this->serializeObject($dto, $rootNode, $dom);
 
@@ -153,6 +168,25 @@ class XmlDtoSerializer implements AdapterInterface
         }
 
         return $sequenceHeap;
+    }
+
+    /**
+     * Liefert die zu serialisierenden Eigenschaften in der richtigen Reihenfolge.
+     *
+     * xs:all Gruppen ignorieren #[Sequence] und werden in Deklarationsreihenfolge
+     * ausgegeben. Alle anderen Klassen verwenden weiterhin den SequenceHeap.
+     *
+     * @return iterable<ReflectionProperty>
+     */
+    protected function getOrderedProperties(ReflectionClass $reflector): iterable
+    {
+        if ($this->isAllClass($reflector)) {
+            yield from $this->getAllProperties($reflector);
+
+            return;
+        }
+
+        yield from $this->generateSequenceHeap($reflector->getProperties());
     }
 
     /**
@@ -287,6 +321,10 @@ class XmlDtoSerializer implements AdapterInterface
      */
     protected function resolvePrefix(string $namespace, ?string $elementName = null): string
     {
+        if ($namespace === self::XSI_NAMESPACE) {
+            return self::XSI_PREFIX;
+        }
+
         if (array_key_exists($namespace, $this->namespacePrefixes) === true) {
             return $this->namespacePrefixes[$namespace];
         }
@@ -308,6 +346,16 @@ class XmlDtoSerializer implements AdapterInterface
                 $prefix,
                 $namespace,
                 $elementName !== null ? sprintf(' (element "%s")', $elementName) : '',
+                self::class,
+            ));
+        }
+
+        if ($prefix === self::XSI_PREFIX) {
+            throw new LogicException(sprintf(
+                'The XML namespace prefix "%s" is reserved for namespace "%s". Configure another prefix for namespace "%s" with %s::setNamespacePrefixes().',
+                self::XSI_PREFIX,
+                self::XSI_NAMESPACE,
+                $namespace,
                 self::class,
             ));
         }
@@ -361,10 +409,9 @@ class XmlDtoSerializer implements AdapterInterface
         // Attribute sind ungeordnet und besitzen keine Sequence. Wildcard-Attribute
         // werden daher unabhängig vom SequenceHeap eingesammelt.
         $this->collectWildcardAttributeNamespaces($dto, $used);
+        $this->collectXsiTypeNamespaces($dto, $used);
 
-        $sequence = $this->generateSequenceHeap($reflector->getProperties());
-
-        foreach ($sequence as $property) {
+        foreach ($this->getOrderedProperties($reflector) as $property) {
             $value = $property->getValue($dto);
             if ($value === null || ($value instanceof SplObjectStorage && $value->count() === 0)) {
                 continue;
@@ -437,6 +484,32 @@ class XmlDtoSerializer implements AdapterInterface
                     $used[$namespace] = $localName;
                 }
             }
+        }
+    }
+
+    /**
+     * Sammelt die Namespaces für ein eventuell vorhandenes xsi:type.
+     *
+     * @param array<string, string> $used
+     */
+    protected function collectXsiTypeNamespaces(object $object, array &$used): void
+    {
+        $reflector = new ReflectionClass($object);
+        $xsiType = $reflector->getAttributes(XsiType::class)[0] ?? null;
+
+        if ($xsiType === null) {
+            return;
+        }
+
+        $typeName = $this->getXsiTypeName($object);
+        $typeNamespace = $this->getXsiTypeNamespace($object);
+
+        if (array_key_exists(self::XSI_NAMESPACE, $used) === false) {
+            $used[self::XSI_NAMESPACE] = 'type';
+        }
+
+        if (array_key_exists($typeNamespace, $used) === false) {
+            $used[$typeNamespace] = $typeName;
         }
     }
 
@@ -656,6 +729,118 @@ class XmlDtoSerializer implements AdapterInterface
     }
 
     /**
+     * Liefert den lokalen Typnamen für xsi:type.
+     *
+     * Der Name stammt aus #[XsiType]. Fehlt er dort, wird der Name des
+     * #[ComplexType] Attributs verwendet.
+     */
+    protected function getXsiTypeName(object $object): string
+    {
+        $reflector = new ReflectionClass($object);
+        $xsiType = $reflector->getAttributes(XsiType::class)[0]->newInstance();
+
+        if ($xsiType->name !== null && $xsiType->name !== '') {
+            return $xsiType->name;
+        }
+
+        $complexType = $reflector->getAttributes(ComplexType::class)[0] ?? null;
+        if ($complexType !== null) {
+            $name = $complexType->newInstance()->name;
+            if ($name !== null && $name !== '') {
+                return $name;
+            }
+        }
+
+        throw new RuntimeException(sprintf(
+            'Class "%s" uses #[XsiType] but declares no type name. Set #[XsiType(name: ...)] or #[ComplexType(name: ...)].',
+            $reflector->getName(),
+        ));
+    }
+
+    /**
+     * Liefert den Namespace für xsi:type.
+     *
+     * Der Namespace stammt aus #[XsiType]. Fehlt er dort, wird der
+     * targetNamespace des #[Schema] Attributs verwendet.
+     */
+    protected function getXsiTypeNamespace(object $object): string
+    {
+        $reflector = new ReflectionClass($object);
+        $xsiType = $reflector->getAttributes(XsiType::class)[0]->newInstance();
+
+        if ($xsiType->namespace !== null && $xsiType->namespace !== '') {
+            return $xsiType->namespace;
+        }
+
+        $schema = $reflector->getAttributes(Schema::class)[0] ?? null;
+        if ($schema !== null) {
+            $namespace = $schema->newInstance()->targetNamespace;
+            if ($namespace !== null && $namespace !== '') {
+                return $namespace;
+            }
+        }
+
+        throw new RuntimeException(sprintf(
+            'Class "%s" uses #[XsiType] but declares no type namespace. Set #[XsiType(namespace: ...)] or #[Schema(targetNamespace: ...)].',
+            $reflector->getName(),
+        ));
+    }
+
+    /**
+     * Setzt xsi:type auf einem Element, sofern die Laufzeitklasse ein
+     * #[XsiType] Attribut besitzt.
+     */
+    protected function applyXsiType(DOMElement $element, mixed $value): void
+    {
+        if (!is_object($value)) {
+            return;
+        }
+
+        $reflector = new ReflectionClass($value);
+        if ($reflector->getAttributes(XsiType::class) === []) {
+            return;
+        }
+
+        $typeName = $this->getXsiTypeName($value);
+        $typeNamespace = $this->getXsiTypeNamespace($value);
+        $prefix = $this->resolvePrefix($typeNamespace, $typeName);
+
+        $element->setAttributeNS(
+            self::XSI_NAMESPACE,
+            self::XSI_PREFIX . ':type',
+            $prefix . ':' . $typeName,
+        );
+    }
+
+    /**
+     * Prüft, ob die Klasse gemischten Inhalt erlaubt.
+     *
+     * #[MixedContent] hat Vorrang vor dem veralteten ComplexType::$mixed.
+     */
+    protected function isMixedContent(object $class): bool
+    {
+        $reflector = $class instanceof ReflectionClass ? $class : new ReflectionClass($class);
+
+        $current = $reflector;
+        do {
+            $mixedContent = $current->getAttributes(MixedContent::class)[0] ?? null;
+            if ($mixedContent !== null) {
+                return $mixedContent->newInstance()->value ?? true;
+            }
+        } while ($current = $current->getParentClass());
+
+        $current = $reflector;
+        do {
+            $complexType = $current->getAttributes(ComplexType::class)[0] ?? null;
+            if ($complexType !== null) {
+                return $complexType->newInstance()->mixed === true;
+            }
+        } while ($current = $current->getParentClass());
+
+        return false;
+    }
+
+    /**
      * Versucht zu ermitteln, ob die übergebene Klasse ein XSD ComplexType Element darstellt.
      * 
      * @param string $className
@@ -719,20 +904,33 @@ class XmlDtoSerializer implements AdapterInterface
      */
     protected function serializeObject(object $dto, DOMElement $parent, DOMDocument $dom): void
     {
+        $this->assertAllGroups($dto);
         $this->assertChoiceGroups($dto);
         $this->assertAnyConstraints($dto);
         $this->assertAnyAttributeConstraints($dto);
 
         $reflector = new ReflectionClass($dto);
         $schema = $reflector->getAttributes(Schema::class)[0] ?? false;
+        $mixed = $this->isMixedContent($reflector);
 
-        $sequence = $this->generateSequenceHeap($reflector->getProperties());
-
-        foreach ($sequence as $property) {
+        foreach ($this->getOrderedProperties($reflector) as $property) {
 
             // Wert der Eigenschaft ermitteln.
             $value = $property->getValue($dto);
             if ($value === null) {
+                continue;
+            }
+
+            if ($mixed && $property->getAttributes(Text::class) !== []) {
+                if (!is_scalar($value)) {
+                    throw new RuntimeException(sprintf(
+                        'Mixed content text property "%s" must be scalar, got %s.',
+                        $property->getName(),
+                        get_debug_type($value),
+                    ));
+                }
+
+                $parent->appendChild($dom->createTextNode(strval($value)));
                 continue;
             }
 
@@ -769,6 +967,7 @@ class XmlDtoSerializer implements AdapterInterface
                 $child = $dom->createElementNs($nodeNamespace, $qualifiedName);
                 $parent->appendChild($child);
                 $this->setElementAttributes($child, $value);
+                $this->applyXsiType($child, $value);
                 $this->serializeObject($value, $child, $dom);
             }
 
@@ -783,6 +982,7 @@ class XmlDtoSerializer implements AdapterInterface
                         $child = $dom->createElementNs($nodeNamespace, $qualifiedName);
                         $parent->appendChild($child);
                         $this->setElementAttributes($child, $instance);
+                        $this->applyXsiType($child, $instance);
                         $this->serializeObject($instance, $child, $dom);
                     } else {
                         $instanceValue = '';
@@ -805,6 +1005,7 @@ class XmlDtoSerializer implements AdapterInterface
                         );
 
                         $child = $this->setElementAttributes($child, $instance);
+                        $this->applyXsiType($child, $instance);
                         $parent->appendChild($child);
                     }
                 }
@@ -814,6 +1015,7 @@ class XmlDtoSerializer implements AdapterInterface
             else {
                 $child = $dom->createElementNs($nodeNamespace, $qualifiedName, strval($nodeValue));
                 $child = $this->setElementAttributes($child, $value);
+                $this->applyXsiType($child, $value);
                 $parent->appendChild($child);
             }
         }
@@ -990,6 +1192,22 @@ class XmlDtoSerializer implements AdapterInterface
                     'Invalid XML namespace prefix "%s" for namespace "%s".',
                     $prefix,
                     $uri,
+                ));
+            }
+
+            if (strtolower($prefix) === self::XSI_PREFIX && $uri !== self::XSI_NAMESPACE) {
+                throw new InvalidArgumentException(sprintf(
+                    'The XML namespace prefix "%s" is reserved for namespace "%s".',
+                    self::XSI_PREFIX,
+                    self::XSI_NAMESPACE,
+                ));
+            }
+
+            if ($uri === self::XSI_NAMESPACE && strtolower($prefix) !== self::XSI_PREFIX) {
+                throw new InvalidArgumentException(sprintf(
+                    'Namespace "%s" must use the reserved prefix "%s".',
+                    self::XSI_NAMESPACE,
+                    self::XSI_PREFIX,
                 ));
             }
 

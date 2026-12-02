@@ -14,6 +14,7 @@ final readonly class ComplexType
         public ?string $block = null,
         public ?string $final = null,
         public ?string $id = null,
+        /** @deprecated Use #[MixedContent] instead. */
         public ?bool $mixed = null,
         public ?string $name = null,
     ) {}

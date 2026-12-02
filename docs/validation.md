@@ -260,3 +260,9 @@ See [List Types](mapping/list-types.md).
 `#[UnionType]` walks `memberTypes` in declaration order and applies the same enumeration, pattern, length, and decimal validators to DTO members, or the XSD lexical check to built-in members. The first matching member wins; if none matches, a `RuntimeException` is thrown.
 
 See [Union Types](mapping/union-types.md).
+
+## All Group Validation
+
+`#[All]` groups are validated by `AllValidator` during serialization in both serializers, and by `JsonDtoSerializer` again after deserialization. The group and each member accept only `minOccurs`/`maxOccurs` `0` or `1`; larger values are rejected as unsupported. Required members must be present, and a member may not occur more than once. An optional group (`minOccurs: 0`) may be empty, but once any member is present, the required members must be present too.
+
+See [Complex Types](mapping/complex-types.md#all).

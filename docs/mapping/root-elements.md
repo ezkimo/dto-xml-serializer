@@ -33,6 +33,27 @@ final readonly class InvoiceType
 
 Targets: `TARGET_CLASS`
 
+### Substitution Groups
+
+`substitutionGroup` is a global element declaration property. It declares which head element a member element may substitute for:
+
+```php
+use MMNewmedia\Xsd;
+
+#[Xsd\RootElement(name: 'Invoice', abstract: true)]
+final readonly class Invoice {}
+
+#[Xsd\RootElement(name: 'CreditNote', substitutionGroup: 'Invoice')]
+final readonly class CreditNote {}
+
+#[Xsd\RootElement(name: 'DebitNote', substitutionGroup: 'Invoice')]
+final readonly class DebitNote {}
+```
+
+The value is the QName of the head element, for example `'Invoice'` or `'inv:Invoice'`. A `BackedEnum` is accepted and converted to its backing string value.
+
+> `substitutionGroup` is metadata only. It does not change the serialized element name: a `CreditNote` DTO still serializes as `<CreditNote/>`, not as `<Invoice/>`. The attribute is not repeatable, and each element declaration declares exactly one head element. It is available only on `#[RootElement]`, not on property-level `#[Element]`. JSON serialization is unaffected.
+
 ## Schema
 
 Provide schema metadata (commonly target namespace).
