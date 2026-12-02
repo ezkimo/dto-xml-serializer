@@ -11,4 +11,6 @@ enum Namespaces: string
     case CAC = 'urn:example:commonaggregate';
     case UDT = 'urn:example:unqualifieddata';
     case EXT = 'urn:example:extension';
+    case BASIS = 'urn:example:basis';
+    case CLAIM = 'urn:example:claim';
 }

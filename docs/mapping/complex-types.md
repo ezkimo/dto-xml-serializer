@@ -42,7 +42,7 @@ final readonly class PartyType
 | `block` | `@block` | Blocked derivation types |
 | `final` | `@final` | Final derivation types |
 | `id` | `@id` | Unique ID |
-| `mixed` | `@mixed` | Mixed content |
+| `mixed` | `@mixed` | Mixed content (deprecated, use `#[MixedContent]`) |
 | `name` | `@name` | Type name |
 
 Targets: `TARGET_CLASS`
@@ -227,6 +227,170 @@ final readonly class PaymentType
 Targets: `TARGET_PROPERTY`
 
 > Both serializers validate choice groups while serializing; `JsonDtoSerializer` also validates after deserialization. Violations throw a `RuntimeException`. Nested choices and sequences inside a choice are not supported yet.
+
+## All
+
+`#[All]` maps `xs:all`: members may appear in any order and each occurs at most once. Declare it on the class and annotate every member with `#[Element]`. `#[Sequence]` is ignored for these properties; XML output follows declaration order.
+
+**XSD:**
+```xml
+<xs:complexType name="AddressType">
+  <xs:all>
+    <xs:element name="Street" type="xs:string"/>
+    <xs:element name="Zip" type="xs:string" minOccurs="0"/>
+    <xs:element name="City" type="xs:string"/>
+  </xs:all>
+</xs:complexType>
+```
+
+**PHP:**
+```php
+use MMNewmedia\Xsd;
+
+#[Xsd\ComplexType(name: 'AddressType')]
+#[Xsd\All]
+final readonly class AddressType
+{
+    public function __construct(
+        #[Xsd\Element(name: 'Street', type: 'xsd:string')]
+        public string $street,
+
+        #[Xsd\Element(name: 'Zip', type: 'xsd:string', minOccurs: 0)]
+        public ?string $zip = null,
+
+        #[Xsd\Element(name: 'City', type: 'xsd:string')]
+        public string $city,
+    ) {}
+}
+```
+
+### `#[All]` Properties
+
+| Property | XSD | Description |
+| --- | --- | --- |
+| `id` | `@id` | Unique ID |
+| `maxOccurs` | `@maxOccurs` | Maximum group occurrences (default 1) |
+| `minOccurs` | `@minOccurs` | Minimum group occurrences (default 1) |
+
+Targets: `TARGET_CLASS`
+
+> XSD 1.0 restricts the group and its members to `minOccurs`/`maxOccurs` `0` or `1`. Larger values throw a `RuntimeException`. Both serializers validate occurrences during serialization, and `JsonDtoSerializer` validates again after deserialization. An optional group (`minOccurs: 0`) may be completely empty; as soon as one member is present, required members must be present too.
+
+## Mixed Content
+
+`#[MixedContent]` maps `xs:complexType mixed="true"`. Use the property-level `#[Text]` marker to declare which properties carry character data. `#[Sequence]` positions place the text nodes among the child elements.
+
+**XSD:**
+```xml
+<xs:complexType name="ParagraphType" mixed="true">
+  <xs:sequence>
+    <xs:element name="Bold" type="xs:string" minOccurs="0"/>
+  </xs:sequence>
+</xs:complexType>
+```
+
+**PHP:**
+```php
+use MMNewmedia\Xsd;
+
+#[Xsd\ComplexType(name: 'ParagraphType')]
+#[Xsd\MixedContent]
+final readonly class ParagraphType
+{
+    public function __construct(
+        #[Xsd\Text]
+        #[Xsd\Sequence(position: 1)]
+        public ?string $leadText = null,
+
+        #[Xsd\Element(name: 'Bold', type: 'xsd:string')]
+        #[Xsd\Sequence(position: 2)]
+        public ?string $bold = null,
+
+        #[Xsd\Text]
+        #[Xsd\Sequence(position: 3)]
+        public ?string $tailText = null,
+    ) {}
+}
+```
+
+With `leadText: 'Hello '`, `bold: 'world'`, and `tailText: '!'`, `XmlDtoSerializer` produces:
+
+```xml
+<Paragraph>Hello <Bold>world</Bold>!</Paragraph>
+```
+
+### `#[MixedContent]` Properties
+
+| Property | XSD | Description |
+| --- | --- | --- |
+| `value` | `@mixed` | Whether mixed content is allowed (default `true`) |
+
+Targets: `TARGET_CLASS`
+
+### `#[Text]`
+
+`#[Text]` marks a property as character content. It has no properties and targets `TARGET_PROPERTY`. Null values are skipped.
+
+> `#[MixedContent]` takes precedence over `ComplexType::$mixed`. `#[MixedContent(value: false)]` disables mixed content even when `ComplexType::$mixed` is `true`. The legacy `ComplexType::$mixed` property is deprecated but still honored when `#[MixedContent]` is absent. `JsonDtoSerializer` skips `#[Text]` properties; XML deserialization remains out of scope while `xmlToDto()` is a stub.
+
+## XsiType
+
+`#[XsiType]` emits `xsi:type` on the element that holds an instance of the annotated class. This is useful for BiPRO-style complex-type inheritance, where an element is declared with a base type but carries a derived instance.
+
+**XSD:**
+```xml
+<xs:complexType name="CT_BaseParty" abstract="true"/>
+<xs:complexType name="CT_Anspruchsteller">
+  <xs:complexContent>
+    <xs:extension base="CT_BaseParty"/>
+  </xs:complexContent>
+</xs:complexType>
+```
+
+**PHP:**
+```php
+use MMNewmedia\Xsd;
+
+#[Xsd\ComplexType(name: 'CT_BaseParty')]
+#[Xsd\Schema(targetNamespace: Namespaces::BASIS)]
+abstract class BaseParty {
+}
+
+#[Xsd\ComplexType(name: 'CT_Anspruchsteller')]
+#[Xsd\Schema(targetNamespace: Namespaces::CLAIM)]
+#[Xsd\XsiType]
+final readonly class Anspruchsteller extends BaseParty {
+    // derived properties ...
+}
+
+#[Xsd\ComplexType(name: 'ClaimType')]
+#[Xsd\Schema(targetNamespace: Namespaces::INV)]
+final readonly class ClaimType
+{
+    public function __construct(
+        #[Xsd\Element(namespace: Namespaces::BASIS, name: 'Party', type: BaseParty::class)]
+        #[Xsd\Sequence(position: 1)]
+        public BaseParty $party,
+    ) {}
+}
+```
+
+Serializing with an `Anspruchsteller` instance produces:
+
+```xml
+<basis:Party xsi:type="claim:CT_Anspruchsteller">...</basis:Party>
+```
+
+### `#[XsiType]` Properties
+
+| Property | XSD | Description |
+| --- | --- | --- |
+| `name` | - | Local part of the type QName; defaults to `ComplexType::$name` |
+| `namespace` | - | Type namespace URI (enum or string); defaults to `Schema::$targetNamespace` |
+
+Targets: `TARGET_CLASS`
+
+> The type prefix is derived from the configured namespace map. The `xsi` prefix is reserved for `http://www.w3.org/2001/XMLSchema-instance`; both the XSI namespace and the type namespace are declared on the root element. A missing name, namespace, or prefix throws an exception. Classes without `#[XsiType]` keep their current output unchanged, and `JsonDtoSerializer` is unaffected. The root element itself may also carry `xsi:type`. Mapping `xsi:type` back to a class during XML deserialization is not supported while `xmlToDto()` is a stub.
 
 ## Collections
 

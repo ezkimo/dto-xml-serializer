@@ -36,6 +36,7 @@ use SplObjectStorage;
  */
 class JsonDtoSerializer implements AdapterInterface
 {
+    use AllValidator;
     use ChoiceValidator;
     use DecimalValidator;
     use EnumerationValidator;
@@ -164,6 +165,10 @@ class JsonDtoSerializer implements AdapterInterface
      */
     protected function getElementProperties(ReflectionClass $reflector): array
     {
+        if ($this->isAllClass($reflector)) {
+            return $this->getAllProperties($reflector);
+        }
+
         $properties = [];
         $index = 0;
 
@@ -229,6 +234,7 @@ class JsonDtoSerializer implements AdapterInterface
      */
     protected function objectToArray(object $dto): array
     {
+        $this->assertAllGroups($dto);
         $this->assertChoiceGroups($dto);
 
         $result = [];
@@ -644,6 +650,7 @@ class JsonDtoSerializer implements AdapterInterface
             ), 0, $exception);
         }
 
+        $this->assertAllGroups($dto);
         $this->assertChoiceGroups($dto);
 
         return $dto;

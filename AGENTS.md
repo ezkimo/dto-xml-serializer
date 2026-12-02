@@ -92,3 +92,7 @@ The release workflow checks out the repository and passes `--repo "${{ github.re
 - Added `#[Any]`, `#[AnyAttribute]`, `WildcardNamespaceType`, and `ProcessContentsType`; the XML serializer emits DOM wildcard nodes and Clark-notation wildcard attributes with namespace validation, while JSON skips wildcards (issues #35, #36)
 - Added `#[ListType]` for `xs:list` simple types with class-level and property-level declarations, per-item validation, XML lexical output, and JSON array output/deserialization (issue #33)
 - Added `#[UnionType]` for `xs:union` simple types with ordered first-match validation, built-in XSD member coercion, XML lexical output, and JSON type-preserving output/deserialization (issue #34)
+- Added `#[All]` for `xs:all` groups with declaration-order XML output, any-order JSON input, and `AllValidator` occurrence checks (issue #31)
+- Added `#[XsiType]` for `xsi:type` emission on nested and root elements, with reserved `xsi` prefix and namespace-aware type QNames (issue #32)
+- Added `#[MixedContent]` and `#[Text]` for mixed-content XML output; `ComplexType::$mixed` is deprecated but still honored (issue #37)
+- Added `substitutionGroup` to `#[RootElement]` as metadata-only QName support; the serialized element name is unchanged (issue #41)
