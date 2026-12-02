@@ -266,3 +266,15 @@ See [Union Types](mapping/union-types.md).
 `#[All]` groups are validated by `AllValidator` during serialization in both serializers, and by `JsonDtoSerializer` again after deserialization. The group and each member accept only `minOccurs`/`maxOccurs` `0` or `1`; larger values are rejected as unsupported. Required members must be present, and a member may not occur more than once. An optional group (`minOccurs: 0`) may be empty, but once any member is present, the required members must be present too.
 
 See [Complex Types](mapping/complex-types.md#all).
+
+## Assertion Validation
+
+`#[Assertion]` declares repeatable class-level cross-field checks. Each assertion references a class implementing `AssertionInterface` with a public static `check(object $dto): bool` method. Parent-class assertions apply to derived classes; parent assertions run first, followed by child assertions in declaration order. All assertions are combined with AND semantics and evaluation stops at the first failure.
+
+A failed assertion throws a `RuntimeException`. A declared `message` is used verbatim; otherwise the exception identifies the assertion and the DTO class. Invalid assertion declarations — a missing class, a class that does not implement `AssertionInterface`, or a missing/non-static `check()` method — also throw a clear `RuntimeException`.
+
+Assertions run before XML serialization, before JSON serialization, and after JSON deserialization. Root objects and nested complex objects are validated. Assertions must not mutate the DTO.
+
+> This emulates the purpose of XSD 1.1 `xs:assert`, not its XPath syntax. There is no XPath evaluation and no new dependency. It is separate from enumeration, pattern, length, decimal, whitespace, list, union, choice, and wildcard validation.
+
+See [Complex Types](mapping/complex-types.md#assertions).

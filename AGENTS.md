@@ -96,3 +96,4 @@ The release workflow checks out the repository and passes `--repo "${{ github.re
 - Added `#[XsiType]` for `xsi:type` emission on nested and root elements, with reserved `xsi` prefix and namespace-aware type QNames (issue #32)
 - Added `#[MixedContent]` and `#[Text]` for mixed-content XML output; `ComplexType::$mixed` is deprecated but still honored (issue #37)
 - Added `substitutionGroup` to `#[RootElement]` as metadata-only QName support; the serialized element name is unchanged (issue #41)
+- Added `#[Assertion]` and `AssertionInterface` for repeatable class-level cross-field checks; `AssertionValidator` evaluates inherited assertions parent-first and both serializers validate root and nested objects (issue #40)
