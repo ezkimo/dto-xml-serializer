@@ -97,3 +97,4 @@ The release workflow checks out the repository and passes `--repo "${{ github.re
 - Added `#[MixedContent]` and `#[Text]` for mixed-content XML output; `ComplexType::$mixed` is deprecated but still honored (issue #37)
 - Added `substitutionGroup` to `#[RootElement]` as metadata-only QName support; the serialized element name is unchanged (issue #41)
 - Added `#[Assertion]` and `AssertionInterface` for repeatable class-level cross-field checks; `AssertionValidator` evaluates inherited assertions parent-first and both serializers validate root and nested objects (issue #40)
+- Fixed `XmlDtoSerializer` formatting of raw `DateTimeImmutable` values for `xsd:date`/`xsd:dateTime` elements, attributes, and collections; `ValueableInterface` date wrappers now format according to their serialized base type (issue #47)
