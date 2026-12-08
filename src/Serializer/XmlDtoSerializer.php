@@ -20,7 +20,6 @@ use MMNewmedia\Xsd\AnyAttribute;
 use MMNewmedia\Xsd\Attribute;
 use MMNewmedia\Xsd\ComplexType;
 use MMNewmedia\Xsd\Element;
-use MMNewmedia\Xsd\Extension;
 use MMNewmedia\Xsd\MixedContent;
 use MMNewmedia\Xsd\RootElement;
 use MMNewmedia\Xsd\Schema;
@@ -623,23 +622,16 @@ class XmlDtoSerializer implements AdapterInterface
             $this->assertDecimalConstraints($value::class, $result, $element);
 
             if ($result instanceof DateTimeInterface) {
-                $rootClassName = $this->getRootClass($value::class);
-                
-                $reflector = new ReflectionClass($rootClassName);
-                $extension = $reflector->getAttributes(Extension::class)[0] ?? false;
-
-                if ($extension !== false) {
-                    $instance = $extension->newInstance();
-                    $base = $instance->getBase();
-
-                    switch ($base) {
-                        case 'xsd:date':
-                        default:
-                            $result = $result->format('Y-m-d');
-                            break;
-                    }
-                }
+                $result = $this->formatXmlSimpleValue(
+                    $result,
+                    $this->getSimpleTypeBase($value::class),
+                );
             }
+        } elseif ($value instanceof DateTimeInterface) {
+            $elementAttribute = $element->getAttributes(Element::class)[0] ?? false;
+            $type = $elementAttribute !== false ? $elementAttribute->newInstance()->type : null;
+
+            $result = $this->formatXmlSimpleValue($value, $type);
         } elseif (is_scalar($value)) {
             $result = $this->normalizeWhitespace($value, null, $element);
             $this->assertDecimalConstraints(null, $result, $element);
@@ -650,6 +642,20 @@ class XmlDtoSerializer implements AdapterInterface
         }
 
         return strval($result);
+    }
+
+    /**
+     * Formatiert einen Wert in seine XSD lexikalische Form für die XML Ausgabe.
+     *
+     * DateTime Werte werden abhängig vom deklarierten XSD Typ formatiert
+     * (`xsd:date` als Datum, `xsd:dateTime` inklusive Uhrzeit und Zeitzone).
+     */
+    protected function formatXmlSimpleValue(mixed $value, ?string $type): string
+    {
+        return $this->formatSimpleTypeValue(
+            $value,
+            $type === null || $type === '' ? null : $this->normalizeBuiltinType($type),
+        );
     }
 
     /**
@@ -998,6 +1004,18 @@ class XmlDtoSerializer implements AdapterInterface
                             $this->assertPatternValues($instance::class, $instanceValue);
                             $this->assertStringLength($instance::class, $instanceValue);
                             $this->assertDecimalConstraints($instance::class, $instanceValue, $property);
+
+                            if ($instanceValue instanceof DateTimeInterface) {
+                                $instanceValue = $this->formatXmlSimpleValue(
+                                    $instanceValue,
+                                    $this->getSimpleTypeBase($instance::class),
+                                );
+                            }
+                        } elseif ($instance instanceof DateTimeInterface) {
+                            $instanceValue = $this->formatXmlSimpleValue(
+                                $instance,
+                                $elementAttribute->newInstance()->type,
+                            );
                         }
 
                         $child = $dom->createElementNs(
@@ -1073,6 +1091,10 @@ class XmlDtoSerializer implements AdapterInterface
             if ($attributeValue !== null) {
                 $attributeValue = $this->normalizeWhitespace($attributeValue, null, $attribute);
                 $this->assertDecimalConstraints(null, $attributeValue, $attribute);
+
+                if ($attributeValue instanceof DateTimeInterface) {
+                    $attributeValue = $this->formatXmlSimpleValue($attributeValue, $attributeAttribute->type);
+                }
 
                 $attributeName = $attributeAttribute->name ?? $attribute->getName();
                 $element->setAttribute($attributeName, strval($attributeValue));
