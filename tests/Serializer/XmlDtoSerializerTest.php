@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace MMNewmedia\Tests\Serializer;
 
+use MMNewmedia\Serializer\JsonDtoSerializer;
 use MMNewmedia\Serializer\XmlDtoSerializer;
 use MMNewmedia\Tests\Fixtures\Namespaces;
+use MMNewmedia\Tests\Fixtures\TestInvoiceType;
 use PHPUnit\Framework\TestCase;
 
 use function strpos;
@@ -113,5 +115,66 @@ final class XmlDtoSerializerTest extends TestCase
 
         $serializer = new XmlDtoSerializer();
         $serializer->serialize(new \stdClass());
+    }
+
+    public function testSerializeEscapesXmlSpecialCharactersInSimpleValues(): void
+    {
+        $invoice = JsonDtoSerializerTest::invoice();
+        $invoice->id->setValue('RE-42 & <"\'">');
+        $invoice->buyerParty->partyName->setValue('Muster & Co. KG <"\'">');
+
+        /** @var \SplObjectStorage<\MMNewmedia\Tests\Fixtures\NoteType, mixed> $notes */
+        $notes = new \SplObjectStorage();
+        foreach (['first & <"\'"> note', 'second & <"\'"> note'] as $text) {
+            $note = new \MMNewmedia\Tests\Fixtures\NoteType();
+            $note->setValue($text);
+            $notes->offsetSet($note);
+        }
+        $invoice = new TestInvoiceType(
+            $invoice->id,
+            $invoice->issueDate,
+            $invoice->copyIndicator,
+            $invoice->payableAmount,
+            $invoice->invoiceTypeCode,
+            $invoice->buyerParty,
+            $notes,
+            $invoice->additionalParty,
+        );
+
+        $warnings = [];
+        set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+            $warnings[] = [$severity, $message];
+            return true;
+        });
+        try {
+            $xml = $this->serializer->serialize($invoice);
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame([], $warnings, 'Serialization must not emit PHP warnings.');
+        self::assertStringContainsString('<inv:ID>RE-42 &amp; &lt;"\'"&gt;</inv:ID>', $xml);
+        self::assertStringContainsString('<cac:PartyName>Muster &amp; Co. KG &lt;"\'"&gt;</cac:PartyName>', $xml);
+        self::assertStringContainsString('<inv:Note>first &amp; &lt;"\'"&gt; note</inv:Note>', $xml);
+        self::assertStringContainsString('<inv:Note>second &amp; &lt;"\'"&gt; note</inv:Note>', $xml);
+
+        $dom = new \DOMDocument();
+        self::assertTrue($dom->loadXML($xml));
+        $xpath = new \DOMXPath($dom);
+        $xpath->registerNamespace('inv', 'urn:example:invoice');
+        $xpath->registerNamespace('cac', 'urn:example:commonaggregate');
+
+        self::assertSame('RE-42 & <"\'">', $xpath->evaluate('string(/inv:TestInvoice/inv:ID)'));
+        self::assertSame('Muster & Co. KG <"\'">', $xpath->evaluate('string(/inv:TestInvoice/inv:BuyerParty/cac:PartyName)'));
+        $noteNodes = $xpath->query('/inv:TestInvoice/inv:Note');
+        self::assertNotFalse($noteNodes);
+        self::assertSame(2, $noteNodes->length);
+
+        $firstNote = $noteNodes->item(0);
+        $secondNote = $noteNodes->item(1);
+        self::assertInstanceOf(\DOMNode::class, $firstNote);
+        self::assertInstanceOf(\DOMNode::class, $secondNote);
+        self::assertSame('first & <"\'"> note', $firstNote->textContent);
+        self::assertSame('second & <"\'"> note', $secondNote->textContent);
     }
 }

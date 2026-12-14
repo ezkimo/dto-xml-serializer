@@ -1018,11 +1018,8 @@ class XmlDtoSerializer implements AdapterInterface
                             );
                         }
 
-                        $child = $dom->createElementNs(
-                            $nodeNamespace, 
-                            $qualifiedName,
-                            strval($instanceValue),
-                        );
+                        $child = $dom->createElementNs($nodeNamespace, $qualifiedName);
+                        $child->appendChild($dom->createTextNode(strval($instanceValue)));
 
                         $child = $this->setElementAttributes($child, $instance);
                         $this->applyXsiType($child, $instance);
@@ -1033,7 +1030,8 @@ class XmlDtoSerializer implements AdapterInterface
 
             // Simple Type als Textknoten serialisieren
             else {
-                $child = $dom->createElementNs($nodeNamespace, $qualifiedName, strval($nodeValue));
+                $child = $dom->createElementNs($nodeNamespace, $qualifiedName);
+                $child->appendChild($dom->createTextNode(strval($nodeValue)));
                 $child = $this->setElementAttributes($child, $value);
                 $this->applyXsiType($child, $value);
                 $parent->appendChild($child);
